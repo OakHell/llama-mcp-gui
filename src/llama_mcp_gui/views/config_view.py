@@ -6,7 +6,12 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Any
 
-from llama_mcp_gui.bridge_client import BridgeCommandRunner, BridgeHttpPoller, CommandResult
+from llama_mcp_gui.bridge_client import (
+    BridgeCommandRunner,
+    BridgeHttpPoller,
+    CommandResult,
+    resolve_bridge_workspace,
+)
 
 
 @dataclass
@@ -55,12 +60,13 @@ def render_config_view(
             f"READ-ONLY LOCK: Enterprise integrity_mode={snap.integrity_mode} is active.",
         )
 
+    ini_path = str(resolve_bridge_workspace() / "bridge.ini")
     if imgui_mod.button("Reload Config"):
-        _run_config_cmd(state, runner, "Reload Config", ["show"])
+        _run_config_cmd(state, runner, "Reload Config", ["--log-format", "json", "check", ini_path])
 
     imgui_mod.same_line()
     if imgui_mod.button("Validate Config"):
-        _run_config_cmd(state, runner, "Validate Config", ["validate"])
+        _run_config_cmd(state, runner, "Validate Config", ["--log-format", "json", "check", ini_path])
 
     imgui_mod.separator()
     if state.pending_future is not None:

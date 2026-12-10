@@ -34,6 +34,18 @@ class _FakeImgui:
         NONE = 0
         BORDERS = 1
 
+    class WindowFlags:
+        NO_TITLE_BAR = 1
+        NO_RESIZE = 2
+        NO_MOVE = 4
+        NO_COLLAPSE = 8
+        NO_BRING_TO_FRONT_ON_FOCUS = 16
+        NO_SCROLLBAR = 32
+        NO_SCROLL_WITH_MOUSE = 64
+
+    class InputTextFlags:
+        READ_ONLY = 1
+
     class Col:
         HEADER = "HEADER"
         HEADER_HOVERED = "HEADER_HOVERED"
@@ -97,8 +109,36 @@ class _FakeImgui:
     def dock_space_over_viewport(self) -> None:
         return None
 
-    def begin(self, _title: str) -> bool:
+    def begin(self, _title: str, flags: int = 0) -> bool:
+        self.last_host_flags = flags
         return True
+
+    def set_next_window_pos(self, _pos: tuple[float, float]) -> None:
+        return None
+
+    def set_next_window_size(self, _size: tuple[float, float]) -> None:
+        return None
+
+    def input_text_multiline(
+        self,
+        _label: str,
+        value: str,
+        size: tuple[float, float] = (-1.0, -1.0),
+        flags: int = 0,
+    ) -> tuple[bool, str]:
+        assert isinstance(size, tuple) and len(size) == 2
+        assert flags == self.InputTextFlags.READ_ONLY
+        self.texts.append(value)
+        return (False, value)
+
+    def set_clipboard_text(self, _text: str) -> None:
+        return None
+
+    def push_font(self, _font: object) -> None:
+        return None
+
+    def pop_font(self) -> None:
+        return None
 
     def end(self) -> None:
         return None
@@ -179,6 +219,9 @@ class _FakeGlfw:
         return None
 
     def get_framebuffer_size(self, _w: object) -> tuple[int, int]:
+        return (1280, 800)
+
+    def get_window_size(self, _w: object) -> tuple[int, int]:
         return (1280, 800)
 
     def swap_buffers(self, _w: object) -> None:
@@ -317,7 +360,7 @@ def test_gui_loop_menu_actions_and_placeholder_view(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("llama_mcp_gui.ui_shell.install_desktop_entry", lambda: {"action": "install"})
     monkeypatch.setattr("llama_mcp_gui.ui_shell.uninstall_desktop_entry", lambda: {"action": "uninstall"})
 
-    fake_imgui = _FakeImgui(clicked_menus={"Chat", "Refresh Now", "Stop Poller", "Quit"})
+    fake_imgui = _FakeImgui(clicked_buttons={"  Chat", "Install Desktop", "Uninstall Desktop", "Quit"})
     fake_glfw = _FakeGlfw()
     rc = run_gui_loop(
         poll_interval=0.05,
@@ -335,8 +378,7 @@ def test_gui_loop_cli_drawer_toggle_and_settings(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     fake_imgui = _FakeImgui(
-        clicked_buttons={">_ Terminal (0 commands) [Ctrl+`]"},
-        clicked_menus={"Settings"},
+        clicked_buttons={">_ Terminal (0 commands) [Ctrl+`]", "  Settings"},
     )
     fake_glfw = _FakeGlfw()
     rc = run_gui_loop(
@@ -353,14 +395,15 @@ def test_gui_loop_cli_drawer_toggle_and_settings(monkeypatch: pytest.MonkeyPatch
 
 def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:
     from llama_mcp_gui.bridge_client import BridgeCommandRunner, CommandLogEntry
-    from llama_mcp_gui.ui_shell import _load_fonts_into_io, _render_cli_drawer
+    from llama_mcp_gui.ui_shell import _render_cli_drawer, apply_fonts
 
     font_file = tmp_path / "Inter-Regular.ttf"
     font_file.write_text("", encoding="utf-8")
     added: list[tuple[str, float]] = []
     io = SimpleNamespace(fonts=SimpleNamespace(add_font_from_file_ttf=lambda p, s: added.append((p, s))))
-    _load_fonts_into_io(io, {"ui": font_file, "mono": None}, 1.5)
-    assert added == [(str(font_file), 22.5)]
+    im_fonts = SimpleNamespace(get_io=lambda: io)
+    apply_fonts(im_fonts, {"ui": font_file, "mono": None}, scale=1.5)
+    assert added == [(str(font_file), 22.0)]
 
     runner = BridgeCommandRunner()
     runner._history.append(
@@ -383,8 +426,8 @@ def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:
             timestamp=2.0,
         )
     )
-    im = _FakeImgui()
-    _render_cli_drawer(im, runner)
+    im = _FakeImgui(clicked_buttons={"Copy Output", "Clear"})
+    _render_cli_drawer(im, runner, mono_font=object())
     runner.close()
     assert any("llama-mcp-models list" in t for t in im.texts)
     assert any("invalid ini" in t for t in im.texts)

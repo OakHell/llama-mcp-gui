@@ -1,4 +1,4 @@
-"""Modern LM Studio / DeepSeek Harness docking workspace shell."""
+"""Modern LM Studio / DeepSeek Harness edge-to-edge workspace shell."""
 
 from __future__ import annotations
 
@@ -6,7 +6,13 @@ import threading
 import time
 from typing import Any
 
-from llama_mcp_gui.bridge_client import BridgeCommandRunner, BridgeHttpPoller
+from llama_mcp_gui import __version__
+from llama_mcp_gui.bridge_client import (
+    BridgeCommandRunner,
+    BridgeHttpPoller,
+    discover_bridge_url,
+    resolve_bridge_workspace,
+)
 from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
 from llama_mcp_gui.theme import (
     apply_modern_theme,
@@ -19,33 +25,62 @@ from llama_mcp_gui.views.enterprise_view import EnterpriseViewState, render_ente
 from llama_mcp_gui.views.models_view import ModelsViewState, render_models_view
 from llama_mcp_gui.views.settings_view import SettingsViewState, render_settings_view
 
-NAV_VIEWS = ("Chat", "Dashboard", "Models", "Enterprise", "Settings")
+NAV_VIEWS = ("Chat", "Models", "Dashboard", "Enterprise", "Settings")
 
 
-def _load_fonts_into_io(io: Any, fonts: dict[str, Any], scale: float) -> None:
+def apply_fonts(imgui: Any, fonts: dict[str, Any], *, scale: float = 1.0) -> dict[str, Any]:
+    """Load UI sans and JetBrains Mono fonts into ``io.fonts`` before ``GlfwRenderer`` init."""
+    loaded: dict[str, Any] = {"ui": None, "mono": None}
+    io = imgui.get_io()
     font_atlas = getattr(io, "fonts", None)
     if font_atlas is None or not hasattr(font_atlas, "add_font_from_file_ttf"):
-        return
+        return loaded
+    px = float(round(15.0 * max(1.0, scale)))
     ui_font = fonts.get("ui")
     if ui_font is not None:
-        font_atlas.add_font_from_file_ttf(str(ui_font), 15.0 * max(1.0, scale))
+        loaded["ui"] = font_atlas.add_font_from_file_ttf(str(ui_font), px)
+    mono_font = fonts.get("mono")
+    if mono_font is not None:
+        loaded["mono"] = font_atlas.add_font_from_file_ttf(str(mono_font), px)
+    default_font = loaded["ui"] or loaded["mono"]
+    if default_font is not None and hasattr(io, "font_default"):
+        io.font_default = default_font
+    return loaded
 
 
-def _render_cli_drawer(imgui: Any, runner: BridgeCommandRunner) -> None:
-    if imgui.begin_child("cli_terminal_drawer", size=(0.0, 160.0), child_flags=imgui.ChildFlags.BORDERS):
+def _format_cli_log(runner: BridgeCommandRunner) -> str:
+    entries = runner.history(limit=50)
+    if not entries:
+        return "No commands executed yet."
+    lines: list[str] = []
+    for entry in entries:
+        cmd_str = " ".join(entry.command)
+        lines.append(f"$ {cmd_str}  -> exit={entry.exit_code} ({entry.duration_ms:.1f}ms)")
+        if entry.stderr.strip():
+            lines.append(entry.stderr.strip())
+        elif entry.stdout.strip():
+            lines.append(entry.stdout.strip())
+    return "\n".join(lines)
+
+
+def _render_cli_drawer(imgui: Any, runner: BridgeCommandRunner, mono_font: Any = None) -> None:
+    if imgui.begin_child("cli_terminal_drawer", size=(0.0, 220.0), child_flags=imgui.ChildFlags.BORDERS):
+        log_text = _format_cli_log(runner)
         imgui.text("CLI Terminal Drawer (llama-mcp-* command log)")
+        imgui.same_line()
+        if imgui.button("Copy Output") and hasattr(imgui, "set_clipboard_text"):
+            imgui.set_clipboard_text(log_text)
+        imgui.same_line()
+        if imgui.button("Clear"):
+            runner.clear_history()
         imgui.separator()
-        entries = runner.history(limit=25)
-        if not entries:
-            imgui.text("No commands executed yet.")
-        else:
-            for entry in entries:
-                cmd_str = " ".join(entry.command)
-                imgui.text(f"$ {cmd_str}  -> exit={entry.exit_code} ({entry.duration_ms:.1f}ms)")
-                if entry.stderr.strip():
-                    imgui.text_colored((0.90, 0.35, 0.35, 1.0), entry.stderr.strip())
-                elif entry.stdout.strip():
-                    imgui.text(entry.stdout.strip()[:240])
+
+        if mono_font is not None and hasattr(imgui, "push_font"):
+            imgui.push_font(mono_font)
+        ro_flag = getattr(getattr(imgui, "InputTextFlags", None), "READ_ONLY", 0)
+        imgui.input_text_multiline("##cli_terminal_output", log_text, size=(-1.0, -1.0), flags=ro_flag)
+        if mono_font is not None and hasattr(imgui, "pop_font"):
+            imgui.pop_font()
     imgui.end_child()
 
 
@@ -108,11 +143,17 @@ def run_gui_loop(
     scale_x, _scale_y = glfw.get_window_content_scale(window)
     prefs = load_ui_preferences()
     fonts = discover_fonts()
-    _load_fonts_into_io(io, fonts, float(scale_x))
+    loaded_fonts = apply_fonts(imgui, fonts, scale=float(scale_x))
     apply_modern_theme(imgui, accent_rgb=prefs.accent_rgb, scale=float(scale_x))
 
     impl = renderer_factory(window)
-    poller = BridgeHttpPoller(bridge_url)
+    effective_url = (
+        discover_bridge_url(resolve_bridge_workspace(workspace), fallback=bridge_url)
+        if bridge_url == "http://127.0.0.1:8080"
+        else bridge_url
+    )
+    poller = BridgeHttpPoller(effective_url)
+    poller.poll_once()  # Immediate initial poll before frame 0
     runner = BridgeCommandRunner()
     dashboard_state = DashboardState()
     chat_state = ChatViewState()
@@ -127,12 +168,26 @@ def run_gui_loop(
 
     def _poll_worker() -> None:
         while not stop_event.is_set():
-            if poller_enabled:
-                poller.poll_once()
             stop_event.wait(max(0.2, poll_interval))
+            if not stop_event.is_set() and poller_enabled:
+                poller.poll_once()
 
     poll_thread = threading.Thread(target=_poll_worker, name="bridge-http-poller", daemon=True)
     poll_thread.start()
+
+    wf = getattr(imgui, "WindowFlags", None)
+    host_flags = 0
+    if wf is not None:
+        for flag_name in (
+            "NO_TITLE_BAR",
+            "NO_RESIZE",
+            "NO_MOVE",
+            "NO_COLLAPSE",
+            "NO_BRING_TO_FRONT_ON_FOCUS",
+            "NO_SCROLLBAR",
+            "NO_SCROLL_WITH_MOUSE",
+        ):
+            host_flags |= getattr(wf, flag_name, 0)
 
     frames = 0
     try:
@@ -143,69 +198,49 @@ def run_gui_loop(
             impl.new_frame()
             imgui.new_frame()
 
-            if imgui.begin_main_menu_bar():
-                if imgui.begin_menu("File"):
-                    if imgui.menu_item("Install Desktop Launcher")[0]:
-                        install_desktop_entry()
-                    if imgui.menu_item("Uninstall Desktop Launcher")[0]:
-                        uninstall_desktop_entry()
-                    imgui.separator()
-                    if imgui.menu_item("Quit")[0]:
-                        glfw.set_window_should_close(window, True)
-                    imgui.end_menu()
-
-                if imgui.begin_menu("View"):
-                    for view_name in NAV_VIEWS:
-                        if imgui.menu_item(view_name, selected=(active_view == view_name))[0]:
-                            active_view = view_name
-                    imgui.end_menu()
-
-                if imgui.begin_menu("Bridge"):
-                    if imgui.menu_item("Refresh Now")[0]:
-                        poller.poll_once()
-                    label = "Stop Poller" if poller_enabled else "Start Poller"
-                    if imgui.menu_item(label)[0]:
-                        poller_enabled = not poller_enabled
-                    imgui.end_menu()
-
-                imgui.end_main_menu_bar()
-
-            dock_fn = getattr(imgui, "dock_space_over_viewport", None)
-            if callable(dock_fn):
-                dock_fn()
+            win_w, win_h = glfw.get_window_size(window)
+            if hasattr(imgui, "set_next_window_pos"):
+                imgui.set_next_window_pos((0.0, 0.0))
+            if hasattr(imgui, "set_next_window_size"):
+                imgui.set_next_window_size((float(win_w), float(win_h)))
 
             snap = poller.snapshot()
 
-            if imgui.begin("Llama MCP Workspace"):
-                # Left navigation rail
-                if imgui.begin_child(
-                    "nav_rail",
-                    size=(200.0, -32.0 if not cli_drawer_open else -200.0),
-                    child_flags=imgui.ChildFlags.BORDERS,
-                ):
+            if imgui.begin("##llama_mcp_host", flags=host_flags):
+                footer_h = 256.0 if cli_drawer_open else 34.0
+                # 1. Left Navigation Rail (220px fixed width)
+                if imgui.begin_child("nav_rail", size=(220.0, -footer_h), child_flags=imgui.ChildFlags.BORDERS):
+                    imgui.text(f"Llama MCP GUI v{__version__}")
                     dot_color = (
                         (0.16, 0.72, 0.45, 1.0)
                         if snap.live and snap.ready
                         else ((0.92, 0.72, 0.18, 1.0) if snap.live else (0.90, 0.28, 0.28, 1.0))
                     )
-                    status_label = "READY" if (snap.live and snap.ready) else ("STANDBY" if snap.live else "OFFLINE")
-                    imgui.text_colored(dot_color, f"● Bridge: {status_label}")
-                    imgui.text(f"Preset: {chat_state.preset}")
+                    status_label = (
+                        "ONLINE (STDIO)"
+                        if snap.mode == "stdio"
+                        else ("ONLINE (HTTP)" if (snap.live and snap.ready) else ("STANDBY" if snap.live else "OFFLINE"))
+                    )
+                    imgui.text_colored(dot_color, f"● {status_label}")
                     imgui.separator()
                     for view_name in NAV_VIEWS:
                         pill_label = f"> {view_name}" if active_view == view_name else f"  {view_name}"
                         if imgui.button(pill_label):
                             active_view = view_name
+                    imgui.separator()
+                    imgui.text(f"Preset: {chat_state.preset}")
+                    if imgui.button("Install Desktop"):
+                        install_desktop_entry()
+                    if imgui.button("Uninstall Desktop"):
+                        uninstall_desktop_entry()
+                    if imgui.button("Quit"):
+                        glfw.set_window_should_close(window, True)
                 imgui.end_child()
 
                 imgui.same_line()
 
-                # Main stage
-                if imgui.begin_child(
-                    "main_stage",
-                    size=(0.0, -32.0 if not cli_drawer_open else -200.0),
-                    child_flags=imgui.ChildFlags.NONE,
-                ):
+                # 2. Main Content Canvas
+                if imgui.begin_child("main_stage", size=(0.0, -footer_h), child_flags=imgui.ChildFlags.NONE):
                     if active_view == "Chat":
                         render_chat_view(imgui, chat_state)
                     elif active_view == "Dashboard":
@@ -227,9 +262,9 @@ def run_gui_loop(
                 imgui.end_child()
 
                 if cli_drawer_open:
-                    _render_cli_drawer(imgui, runner)
+                    _render_cli_drawer(imgui, runner, mono_font=loaded_fonts.get("mono"))
 
-                # Slim bottom status bar
+                # 3. Slim Bottom Status Bar
                 imgui.separator()
                 imgui.text(f"Bridge: {bridge_url} ({snap.ready_reason})")
                 imgui.same_line()

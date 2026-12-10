@@ -165,11 +165,11 @@ def test_models_view_actions() -> None:
 
     im1 = _StubImgui(clicked_buttons={"Refresh Inventory"})
     render_models_view(im1, runner, state)
-    assert runner.calls == [("llama-mcp-models", ["list"])]
+    assert runner.calls == [("llama-mcp-models", ["list", "--json", "--no-prompt"])]
 
     im2 = _StubImgui(clicked_buttons={"Run Hardware Profiler"})
     render_models_view(im2, runner, state)
-    assert runner.calls[-1] == ("llama-mcp-models", ["--profile"])
+    assert runner.calls[-1] == ("llama-mcp-models", ["--profile", "--json", "--no-prompt"])
 
 
 def test_config_view_lock_and_actions() -> None:
@@ -180,7 +180,9 @@ def test_config_view_lock_and_actions() -> None:
     im = _StubImgui(clicked_buttons={"Reload Config"})
     render_config_view(im, poller, runner, state)
     assert any("READ-ONLY LOCK" in t for t in im.texts)
-    assert runner.calls == [("llama-mcp-config", ["show"])]
+    assert runner.calls[0][0] == "llama-mcp-config"
+    assert runner.calls[0][1][:3] == ["--log-format", "json", "check"]
+    assert runner.calls[0][1][3].endswith("bridge.ini")
 
     render_config_view(_StubImgui(), poller, runner, state)
     assert state.last_result is not None
@@ -203,7 +205,7 @@ def test_enterprise_view_standby_and_actions() -> None:
     im = _StubImgui(clicked_buttons={"Verify Audit Chain"})
     render_enterprise_view(im, poller, runner, state)
     assert any("QUARANTINE / STANDBY" in t for t in im.texts)
-    assert runner.calls == [("llama-mcp-admin", ["--verify-chain"])]
+    assert runner.calls == [("llama-mcp-admin", ["verify-chain"])]
 
     im2 = _StubImgui()
     render_enterprise_view(im2, poller, runner, state)
@@ -252,10 +254,10 @@ def test_views_additional_buttons_and_error_states() -> None:
     render_config_view(im_c_err, c_poller, c_runner, c_state)
     assert any("bad ini" in t for t in im_c_err.texts)
 
-    # enterprise_view: Tenant Report + stdout_json
+    # enterprise_view: Audit Rewind + stdout_json
     e_state = EnterpriseViewState()
     e_runner: Any = _FakeRunner(ok=True)
-    render_enterprise_view(_StubImgui(clicked_buttons={"Tenant Report"}), c_poller, e_runner, e_state)
+    render_enterprise_view(_StubImgui(clicked_buttons={"Audit Rewind"}), c_poller, e_runner, e_state)
     im_e_ok = _StubImgui()
     render_enterprise_view(im_e_ok, c_poller, e_runner, e_state)
     assert any("status" in t for t in im_e_ok.texts)

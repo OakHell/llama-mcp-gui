@@ -48,19 +48,19 @@ def render_models_view(
     imgui_mod.separator()
 
     if imgui_mod.button("Refresh Inventory"):
-        _run_models_cmd(state, runner, "Refresh Inventory", ["list"])
+        _run_models_cmd(state, runner, "Refresh Inventory", ["list", "--json", "--no-prompt"])
 
     imgui_mod.same_line()
     if imgui_mod.button("Run Hardware Profiler"):
-        _run_models_cmd(state, runner, "Run Hardware Profiler", ["--profile"])
+        _run_models_cmd(state, runner, "Run Hardware Profiler", ["--profile", "--json", "--no-prompt"])
 
     imgui_mod.same_line()
     if imgui_mod.button("Import Ollama"):
-        _run_models_cmd(state, runner, "Import Ollama", ["import-ollama"])
+        _run_models_cmd(state, runner, "Import Ollama", ["--import-ollama", "--json", "--no-prompt"])
 
     imgui_mod.same_line()
     if imgui_mod.button("Import LM Studio"):
-        _run_models_cmd(state, runner, "Import LM Studio", ["import-lmstudio"])
+        _run_models_cmd(state, runner, "Import LM Studio", ["--import-lmstudio", "--json", "--no-prompt"])
 
     imgui_mod.separator()
     if state.pending_future is not None:

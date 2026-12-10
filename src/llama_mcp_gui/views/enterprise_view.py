@@ -68,11 +68,11 @@ def render_enterprise_view(
 
     imgui_mod.separator()
     if imgui_mod.button("Verify Audit Chain"):
-        _run_admin_cmd(state, runner, "Verify Audit Chain", ["--verify-chain"])
+        _run_admin_cmd(state, runner, "Verify Audit Chain", ["verify-chain"])
 
     imgui_mod.same_line()
-    if imgui_mod.button("Tenant Report"):
-        _run_admin_cmd(state, runner, "Tenant Report", ["--tenant-report"])
+    if imgui_mod.button("Audit Rewind"):
+        _run_admin_cmd(state, runner, "Audit Rewind", ["audit-rewind"])
 
     imgui_mod.separator()
     if state.pending_future is not None:

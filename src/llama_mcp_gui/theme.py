@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -151,6 +153,30 @@ def save_ui_preferences(
     return path
 
 
+def _fc_match_font(pattern: str) -> Path | None:
+    fc_match = shutil.which("fc-match")
+    if not fc_match:
+        return None
+    try:
+        proc = subprocess.run(
+            [fc_match, "-f", "%{file}\n", pattern],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    candidate = proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""
+    if candidate:
+        p = Path(candidate)
+        if p.is_file() and p.suffix.lower() in {".ttf", ".otf"}:
+            return p
+    return None
+
+
 def discover_fonts(
     *,
     platform: str | None = None,
@@ -181,7 +207,6 @@ def discover_fonts(
         "Inter-Regular.ttf",
         "segoeui.ttf",
         "SFNS.ttf",
-        "HelveticaNeue.ttc",
         "Cantarell-Regular.ttf",
         "NotoSans-Regular.ttf",
         "LiberationSans-Regular.ttf",
@@ -204,6 +229,11 @@ def discover_fonts(
                     found_ui = direct
         if found_mono is not None and found_ui is not None:
             break
+
+    if found_mono is None:
+        found_mono = _fc_match_font("JetBrains Mono")
+    if found_ui is None:
+        found_ui = _fc_match_font("sans")
 
     return {"mono": found_mono, "ui": found_ui}
 

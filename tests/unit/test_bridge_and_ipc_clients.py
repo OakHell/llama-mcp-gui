@@ -49,6 +49,7 @@ def test_resolve_bridge_binary_sibling_and_path(
 
     # Missing binary raises FileNotFoundError
     monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     with pytest.raises(FileNotFoundError, match="Bridge binary not found"):
         resolve_bridge_binary("llama-mcp-models", platform="linux")
 
@@ -70,6 +71,7 @@ def test_bridge_command_runner_success_malformed_nonzero_and_timeout(
     with BridgeCommandRunner(max_workers=2, platform="linux") as runner:
         # Missing binary
         monkeypatch.setattr(shutil, "which", lambda _name: None)
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
         fut_missing = runner.run_async("llama-mcp-models", validate_schema=False)
         res_missing = fut_missing.result(timeout=5)
         assert not res_missing.ok
@@ -218,3 +220,30 @@ def test_chat_ipc_client_roundtrip_and_eof(tmp_path: Path) -> None:
     sleeper.write_text("import time\ntime.sleep(10)\n", encoding="utf-8")
     slow_client = ChatIpcClient(command=[sys.executable, str(sleeper)])
     slow_client.close(timeout=0.05)
+
+
+def test_resolve_bridge_workspace_and_discover_url(tmp_path: Path) -> None:
+    from llama_mcp_gui.bridge_client import discover_bridge_url, resolve_bridge_workspace
+
+    assert resolve_bridge_workspace("/custom/ws") == Path("/custom/ws")
+    assert resolve_bridge_workspace(env={"LLAMA_MCP_HOME": "/env/ws"}) == Path("/env/ws")
+
+    # Pointer file
+    xdg = tmp_path / "xdg"
+    ptr = xdg / "llama-mcp-bridge" / "home"
+    ptr.parent.mkdir(parents=True)
+    ptr.write_text(str(tmp_path / "pointed_ws") + "\n", encoding="utf-8")
+    assert resolve_bridge_workspace(platform="linux", home=tmp_path, env={"XDG_CONFIG_HOME": str(xdg)}) == (
+        tmp_path / "pointed_ws"
+    )
+
+    # Windows default
+    win_ws = resolve_bridge_workspace(platform="win32", home=tmp_path, env={"APPDATA": str(tmp_path / "Roaming")})
+    assert win_ws == tmp_path / "Roaming" / "llama-mcp-bridge"
+
+    # discover_bridge_url
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    assert discover_bridge_url(ws) == "http://127.0.0.1:8080"
+    (ws / "bridge.ini").write_text("[bridge]\nmetrics_port = 9191\n", encoding="utf-8")
+    assert discover_bridge_url(ws) == "http://127.0.0.1:9191"

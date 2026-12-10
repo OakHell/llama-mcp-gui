@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import configparser
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -12,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
+from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,12 +68,61 @@ class BridgeHealthSnapshot:
     live: bool
     ready: bool
     ready_reason: str
+    mode: str = "offline"  # "http", "stdio", "standby", "offline"
     chain_head_info: dict[str, str] = field(default_factory=dict)
     integrity_mode: str = ""
     tenant_metrics: dict[str, float] = field(default_factory=dict)
     metrics: list[PrometheusSample] = field(default_factory=list)
     error: str | None = None
     updated_at: float = 0.0
+
+
+def resolve_bridge_workspace(
+    explicit_dir: str | Path | None = None,
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve the active ``llama-mcp-bridge`` workspace directory."""
+    if explicit_dir:
+        return Path(explicit_dir).expanduser()
+    resolved_env = env if env is not None else os.environ
+    if resolved_env.get("LLAMA_MCP_HOME"):
+        return Path(resolved_env["LLAMA_MCP_HOME"]).expanduser()
+
+    plat = (platform if platform is not None else sys.platform).lower()
+    resolved_home = home if home is not None else Path.home()
+    if plat.startswith("win"):
+        app_data = Path(resolved_env.get("APPDATA") or (resolved_home / "AppData" / "Roaming"))
+        pointer = app_data / "llama-mcp-bridge" / "home"
+        default_ws = app_data / "llama-mcp-bridge"
+    else:
+        xdg = Path(resolved_env.get("XDG_CONFIG_HOME") or (resolved_home / ".config"))
+        pointer = xdg / "llama-mcp-bridge" / "home"
+        default_ws = resolved_home / ".llama-mcp-bridge"
+
+    if pointer.is_file():
+        text = pointer.read_text(encoding="utf-8").strip()
+        if text:
+            return Path(text).expanduser()
+    return default_ws
+
+
+def discover_bridge_url(workspace: Path, fallback: str = "http://127.0.0.1:8080") -> str:
+    """Read ``metrics_port`` from ``bridge.ini`` if configured, else return ``fallback``."""
+    ini_path = workspace / "bridge.ini"
+    if not ini_path.is_file():
+        return fallback
+    parser = configparser.ConfigParser()
+    try:
+        parser.read(ini_path, encoding="utf-8")
+    except (configparser.Error, OSError):
+        return fallback
+    port = parser.get("bridge", "metrics_port", fallback="").strip()
+    if port.isdigit():
+        return f"http://127.0.0.1:{port}"
+    return fallback
 
 
 def resolve_bridge_binary(
@@ -101,6 +153,13 @@ def resolve_bridge_binary(
         found = shutil.which(cand)
         if found:
             return Path(found)
+
+    if not is_win:
+        for extra_dir in (Path.home() / ".local" / "bin", Path("/usr/local/bin")):
+            for cand in candidates:
+                candidate_path = extra_dir / cand
+                if candidate_path.is_file():
+                    return candidate_path
 
     raise FileNotFoundError(f"Bridge binary not found on PATH or next to Python: {binary_name}")
 
@@ -143,6 +202,11 @@ class BridgeCommandRunner:
             if limit <= 0:
                 return []
             return list(self._history)[-limit:]
+
+    def clear_history(self) -> None:
+        """Clear all recorded CLI command log entries."""
+        with self._history_lock:
+            self._history.clear()
 
     def _record_history(self, cmd: list[str], result: CommandResult) -> None:
         entry = CommandLogEntry(
@@ -197,10 +261,6 @@ class BridgeCommandRunner:
             )
 
         cmd = [str(exe), *args]
-        if "--json" not in cmd:
-            cmd.append("--json")
-        if "--no-prompt" not in cmd:
-            cmd.append("--no-prompt")
 
         try:
             proc = subprocess.run(
@@ -311,6 +371,7 @@ class BridgeHttpPoller:
                 live=live,
                 ready=ready,
                 ready_reason=ready_reason,
+                mode="http" if (live and ready) else ("standby" if live else "offline"),
                 chain_head_info=chain_head_info,
                 integrity_mode=integrity_mode,
                 tenant_metrics=tenant_metrics,
@@ -319,14 +380,30 @@ class BridgeHttpPoller:
                 updated_at=now,
             )
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
+            stdio_active = self._check_stdio_active()
             snap = BridgeHealthSnapshot(
-                live=False,
-                ready=False,
-                ready_reason="unreachable",
-                error=str(exc),
+                live=stdio_active,
+                ready=stdio_active,
+                ready_reason="stdio" if stdio_active else "unreachable",
+                mode="stdio" if stdio_active else "offline",
+                error=None if stdio_active else str(exc),
                 updated_at=now,
             )
 
         with self._lock:
             self._snapshot = snap
         return snap
+
+    def _check_stdio_active(self) -> bool:
+        try:
+            exe = resolve_bridge_binary("llama-mcp-bridge", validate_schema=False)
+            proc = subprocess.run(
+                [str(exe), "--status"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+            return proc.returncode == 0 and "running" in proc.stdout.lower()
+        except (FileNotFoundError, OSError, subprocess.SubprocessError):
+            return False
