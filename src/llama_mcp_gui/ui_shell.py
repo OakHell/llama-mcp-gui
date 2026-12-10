@@ -8,7 +8,11 @@ from typing import Any
 
 from llama_mcp_gui.bridge_client import BridgeCommandRunner, BridgeHttpPoller
 from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
+from llama_mcp_gui.views.chat_view import ChatViewState, render_chat_view
+from llama_mcp_gui.views.config_view import ConfigViewState, render_config_view
 from llama_mcp_gui.views.dashboard import DashboardState, render_dashboard
+from llama_mcp_gui.views.enterprise_view import EnterpriseViewState, render_enterprise_view
+from llama_mcp_gui.views.models_view import ModelsViewState, render_models_view
 
 # Dark-green accent palette (#1E6B47 / #288A5B)
 ACCENT_PRIMARY = (0.118, 0.420, 0.278, 1.0)  # #1E6B47
@@ -105,6 +109,10 @@ def run_gui_loop(
     poller = BridgeHttpPoller(bridge_url)
     runner = BridgeCommandRunner()
     dashboard_state = DashboardState()
+    chat_state = ChatViewState()
+    models_state = ModelsViewState()
+    config_state = ConfigViewState()
+    enterprise_state = EnterpriseViewState()
 
     active_view = "Dashboard"
     poller_enabled = True
@@ -162,8 +170,14 @@ def run_gui_loop(
             if imgui.begin(active_view):
                 if active_view == "Dashboard":
                     render_dashboard(imgui, poller, runner, dashboard_state)
+                elif active_view == "Chat":
+                    render_chat_view(imgui, chat_state)
+                elif active_view == "Models":
+                    render_models_view(imgui, runner, models_state)
+                elif active_view == "Config":
+                    render_config_view(imgui, poller, runner, config_state)
                 else:
-                    imgui.text(f"{active_view} view (coming in next phase)")
+                    render_enterprise_view(imgui, poller, runner, enterprise_state)
             imgui.end()
 
             imgui.render()
@@ -179,6 +193,8 @@ def run_gui_loop(
     finally:
         stop_event.set()
         poll_thread.join(timeout=1.0)
+        if chat_state.client is not None:
+            chat_state.client.close()
         runner.close()
         impl.shutdown()
         imgui.destroy_context()

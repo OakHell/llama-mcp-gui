@@ -1,0 +1,247 @@
+"""Unit tests for chat_view, models_view, config_view, and enterprise_view."""
+
+from __future__ import annotations
+
+from concurrent.futures import Future
+from typing import Any
+
+from llama_mcp_gui.bridge_client import BridgeHealthSnapshot, CommandResult
+from llama_mcp_gui.views.chat_view import ChatViewState, render_chat_view
+from llama_mcp_gui.views.config_view import ConfigViewState, render_config_view
+from llama_mcp_gui.views.enterprise_view import EnterpriseViewState, render_enterprise_view
+from llama_mcp_gui.views.models_view import ModelsViewState, render_models_view
+
+
+class _StubImgui:
+    def __init__(
+        self,
+        *,
+        clicked_buttons: set[str] | None = None,
+        text_overrides: dict[str, str] | None = None,
+        int_overrides: dict[str, int] | None = None,
+    ) -> None:
+        self.texts: list[str] = []
+        self.clicked_buttons = clicked_buttons or set()
+        self.text_overrides = text_overrides or {}
+        self.int_overrides = int_overrides or {}
+
+    def text(self, msg: str) -> None:
+        self.texts.append(msg)
+
+    def text_colored(self, _rgba: tuple[float, float, float, float], msg: str) -> None:
+        self.texts.append(msg)
+
+    def separator(self) -> None:
+        return None
+
+    def same_line(self) -> None:
+        return None
+
+    def button(self, label: str) -> bool:
+        return label in self.clicked_buttons
+
+    def input_text(self, label: str, value: str, _buf_size: int = 256) -> tuple[bool, str]:
+        if label in self.text_overrides:
+            return (True, self.text_overrides[label])
+        return (False, value)
+
+    def input_int(self, label: str, value: int) -> tuple[bool, int]:
+        if label in self.int_overrides:
+            return (True, self.int_overrides[label])
+        return (False, value)
+
+    def begin_child(self, _str_id: str, _w: float = 0.0, _h: float = 0.0, _border: bool = False) -> bool:
+        return True
+
+    def end_child(self) -> None:
+        return None
+
+
+class _FakeIpcClient:
+    def __init__(self, events: list[dict[str, Any]] | None = None) -> None:
+        self.sent_prompts: list[tuple[str, list[str] | None]] = []
+        self.presets: list[str] = []
+        self.ctx_sizes: list[int] = []
+        self.closed = False
+        self._events = list(events or [])
+
+    def poll_events(self) -> list[dict[str, Any]]:
+        out = list(self._events)
+        self._events.clear()
+        return out
+
+    def send_prompt(self, text: str, *, files: list[str] | None = None) -> None:
+        self.sent_prompts.append((text, files))
+
+    def set_preset(self, preset: str) -> None:
+        self.presets.append(preset)
+
+    def set_ctx(self, ctx_size: int) -> None:
+        self.ctx_sizes.append(ctx_size)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeRunner:
+    def __init__(self, *, ok: bool = True, stderr: str = "") -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+        self._ok = ok
+        self._stderr = stderr
+
+    def run_async(self, binary: str, args: list[str]) -> Future[CommandResult]:
+        self.calls.append((binary, args))
+        fut: Future[CommandResult] = Future()
+        fut.set_result(
+            CommandResult(
+                ok=self._ok,
+                exit_code=0 if self._ok else 1,
+                stdout_json={"status": "ok"} if self._ok else None,
+                stderr=self._stderr,
+                duration_ms=2.0,
+            )
+        )
+        return fut
+
+
+class _FakePoller:
+    def __init__(self, snap: BridgeHealthSnapshot) -> None:
+        self._snap = snap
+
+    def snapshot(self) -> BridgeHealthSnapshot:
+        return self._snap
+
+
+def test_chat_view_session_and_prompt_flow() -> None:
+    state = ChatViewState()
+    fake_client: Any = _FakeIpcClient(
+        events=[
+            {"type": "reply", "text": "hi there"},
+            {"type": "parse_error", "error": "bad json"},
+        ]
+    )
+
+    # Start session
+    im_start = _StubImgui(clicked_buttons={"Start Session"})
+    render_chat_view(im_start, state, client_factory=lambda: fake_client)
+    assert state.client is fake_client
+
+    # Send prompt + update preset/ctx/@file
+    im_send = _StubImgui(
+        clicked_buttons={"Send"},
+        text_overrides={"Preset": "reasoner", "@file": "a.py", "Prompt": "explain"},
+        int_overrides={"Context (/ctx)": 4096},
+    )
+    render_chat_view(im_send, state)
+    assert fake_client.presets == ["reasoner"]
+    assert fake_client.ctx_sizes == [4096]
+    assert fake_client.sent_prompts == [("explain", ["a.py"])]
+    assert any("bad json" in t for t in im_send.texts)
+
+    # Stop session
+    im_stop = _StubImgui(clicked_buttons={"Stop Session"})
+    render_chat_view(im_stop, state)
+    assert fake_client.closed is True
+    assert state.client is None
+
+
+def test_models_view_actions() -> None:
+    runner: Any = _FakeRunner()
+    state = ModelsViewState()
+
+    im1 = _StubImgui(clicked_buttons={"Refresh Inventory"})
+    render_models_view(im1, runner, state)
+    assert runner.calls == [("llama-mcp-models", ["list"])]
+
+    im2 = _StubImgui(clicked_buttons={"Run Hardware Profiler"})
+    render_models_view(im2, runner, state)
+    assert runner.calls[-1] == ("llama-mcp-models", ["--profile"])
+
+
+def test_config_view_lock_and_actions() -> None:
+    runner: Any = _FakeRunner()
+    poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok", integrity_mode="chained"))
+    state = ConfigViewState()
+
+    im = _StubImgui(clicked_buttons={"Reload Config"})
+    render_config_view(im, poller, runner, state)
+    assert any("READ-ONLY LOCK" in t for t in im.texts)
+    assert runner.calls == [("llama-mcp-config", ["show"])]
+
+    render_config_view(_StubImgui(), poller, runner, state)
+    assert state.last_result is not None
+
+
+def test_enterprise_view_standby_and_actions() -> None:
+    runner: Any = _FakeRunner(ok=False, stderr="chain mismatch")
+    poller: Any = _FakePoller(
+        BridgeHealthSnapshot(
+            live=True,
+            ready=False,
+            ready_reason="STANDBY",
+            integrity_mode="chained",
+            chain_head_info={"seq": "7"},
+            tenant_metrics={"llama_mcp_tenant_active_requests:acme": 2.0},
+        )
+    )
+    state = EnterpriseViewState()
+
+    im = _StubImgui(clicked_buttons={"Verify Audit Chain"})
+    render_enterprise_view(im, poller, runner, state)
+    assert any("QUARANTINE / STANDBY" in t for t in im.texts)
+    assert runner.calls == [("llama-mcp-admin", ["--verify-chain"])]
+
+    im2 = _StubImgui()
+    render_enterprise_view(im2, poller, runner, state)
+    assert any("chain mismatch" in t for t in im2.texts)
+
+
+def test_views_additional_buttons_and_error_states() -> None:
+    # chat_view: send without session + start failure + eof
+    chat_state = ChatViewState(prompt_input="hi")
+    im_no_sess = _StubImgui(clicked_buttons={"Send"})
+    render_chat_view(im_no_sess, chat_state)
+    assert chat_state.last_error == "Start a chat session first."
+
+    def _fail_factory() -> Any:
+        raise FileNotFoundError("no llama-mcp-chat")
+
+    im_fail = _StubImgui(clicked_buttons={"Start Session"})
+    render_chat_view(im_fail, chat_state, client_factory=_fail_factory)
+    assert any("no llama-mcp-chat" in t for t in im_fail.texts)
+
+    eof_client: Any = _FakeIpcClient(events=[{"type": "eof"}])
+    chat_state.client = eof_client
+    render_chat_view(_StubImgui(), chat_state)
+    assert chat_state.client is None
+
+    # models_view: empty state, Import Ollama, Import LM Studio, result rendering
+    m_state = ModelsViewState()
+    m_runner: Any = _FakeRunner()
+    im_empty = _StubImgui()
+    render_models_view(im_empty, m_runner, m_state)
+    assert any("Refresh Inventory" in t for t in im_empty.texts)
+
+    render_models_view(_StubImgui(clicked_buttons={"Import Ollama"}), m_runner, m_state)
+    render_models_view(_StubImgui(clicked_buttons={"Import LM Studio"}), m_runner, m_state)
+    im_res = _StubImgui()
+    render_models_view(im_res, m_runner, m_state)
+    assert any("status" in t for t in im_res.texts)
+
+    # config_view: empty state + Validate Config + stderr
+    c_state = ConfigViewState()
+    c_runner: Any = _FakeRunner(ok=False, stderr="bad ini")
+    c_poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok"))
+    render_config_view(_StubImgui(), c_poller, c_runner, c_state)
+    render_config_view(_StubImgui(clicked_buttons={"Validate Config"}), c_poller, c_runner, c_state)
+    im_c_err = _StubImgui()
+    render_config_view(im_c_err, c_poller, c_runner, c_state)
+    assert any("bad ini" in t for t in im_c_err.texts)
+
+    # enterprise_view: Tenant Report + stdout_json
+    e_state = EnterpriseViewState()
+    e_runner: Any = _FakeRunner(ok=True)
+    render_enterprise_view(_StubImgui(clicked_buttons={"Tenant Report"}), c_poller, e_runner, e_state)
+    im_e_ok = _StubImgui()
+    render_enterprise_view(im_e_ok, c_poller, e_runner, e_state)
+    assert any("status" in t for t in im_e_ok.texts)

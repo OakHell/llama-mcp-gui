@@ -112,6 +112,18 @@ class _FakeImgui:
     def button(self, label: str) -> bool:
         return label in self.clicked_buttons
 
+    def input_text(self, _label: str, value: str, _buf_size: int = 256) -> tuple[bool, str]:
+        return (False, value)
+
+    def input_int(self, _label: str, value: int) -> tuple[bool, int]:
+        return (False, value)
+
+    def begin_child(self, _str_id: str, _w: float = 0.0, _h: float = 0.0, _border: bool = False) -> bool:
+        return True
+
+    def end_child(self) -> None:
+        return None
+
 
 class _FakeGlfw:
     CONTEXT_VERSION_MAJOR = 1
@@ -303,4 +315,4 @@ def test_gui_loop_menu_actions_and_placeholder_view(monkeypatch: pytest.MonkeyPa
         max_frames=1,
     )
     assert rc == 0
-    assert any("Chat view (coming in next phase)" in t for t in fake_imgui.texts)
+    assert any("Interactive Chat" in t for t in fake_imgui.texts)
