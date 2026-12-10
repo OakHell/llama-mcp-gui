@@ -30,6 +30,10 @@ class _FakeImgui:
         NAV_ENABLE_KEYBOARD = 1
         DOCKING_ENABLE = 2
 
+    class ChildFlags:
+        NONE = 0
+        BORDERS = 1
+
     class Col:
         HEADER = "HEADER"
         HEADER_HOVERED = "HEADER_HOVERED"
@@ -57,10 +61,10 @@ class _FakeImgui:
     def get_style(self) -> _FakeStyle:
         return self.style
 
-    def create_context(self) -> None:
-        return None
+    def create_context(self) -> object:
+        return object()
 
-    def destroy_context(self) -> None:
+    def destroy_context(self, _ctx: object) -> None:
         return None
 
     def get_io(self) -> SimpleNamespace:
@@ -120,7 +124,14 @@ class _FakeImgui:
     def input_int(self, _label: str, value: int) -> tuple[bool, int]:
         return (False, value)
 
-    def begin_child(self, _str_id: str, _w: float = 0.0, _h: float = 0.0, _border: bool = False) -> bool:
+    def begin_child(
+        self,
+        _str_id: str,
+        size: tuple[float, float] = (0.0, 0.0),
+        child_flags: int = 0,
+    ) -> bool:
+        assert isinstance(size, tuple) and len(size) == 2
+        assert isinstance(child_flags, int)
         return True
 
     def end_child(self) -> None:

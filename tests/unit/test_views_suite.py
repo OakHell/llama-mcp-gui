@@ -16,6 +16,10 @@ from llama_mcp_gui.views.models_view import ModelsViewState, render_models_view
 
 
 class _StubImgui:
+    class ChildFlags:
+        NONE = 0
+        BORDERS = 1
+
     def __init__(
         self,
         *,
@@ -53,7 +57,14 @@ class _StubImgui:
             return (True, self.int_overrides[label])
         return (False, value)
 
-    def begin_child(self, _str_id: str, _w: float = 0.0, _h: float = 0.0, _border: bool = False) -> bool:
+    def begin_child(
+        self,
+        _str_id: str,
+        size: tuple[float, float] = (0.0, 0.0),
+        child_flags: int = 0,
+    ) -> bool:
+        assert isinstance(size, tuple) and len(size) == 2
+        assert isinstance(child_flags, int)
         return True
 
     def end_child(self) -> None:

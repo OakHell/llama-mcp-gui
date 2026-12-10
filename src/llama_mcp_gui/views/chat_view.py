@@ -85,7 +85,7 @@ def render_chat_view(
         imgui_mod.text_colored((0.90, 0.35, 0.35, 1.0), f"Error: {state.last_error}")
 
     imgui_mod.separator()
-    if imgui_mod.begin_child("chat_transcript", 0.0, 240.0, True):
+    if imgui_mod.begin_child("chat_transcript", size=(0.0, 240.0), child_flags=imgui_mod.ChildFlags.BORDERS):
         if not state.transcript:
             imgui_mod.text("Ask concisely or run @file /ctx...")
         else:

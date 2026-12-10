@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any
@@ -32,7 +33,7 @@ def _load_fonts_into_io(io: Any, fonts: dict[str, Any], scale: float) -> None:
 
 
 def _render_cli_drawer(imgui: Any, runner: BridgeCommandRunner) -> None:
-    if imgui.begin_child("cli_terminal_drawer", 0.0, 160.0, True):
+    if imgui.begin_child("cli_terminal_drawer", size=(0.0, 160.0), child_flags=imgui.ChildFlags.BORDERS):
         imgui.text("CLI Terminal Drawer (llama-mcp-* command log)")
         imgui.separator()
         entries = runner.history(limit=25)
@@ -70,6 +71,7 @@ def run_gui_loop(
 
         imgui_mod = _imgui
     if gl_mod is None:  # pragma: no cover
+        logging.getLogger("OpenGL.arrays.numpymodule").setLevel(logging.CRITICAL)
         from OpenGL import GL as _gl
 
         gl_mod = _gl
@@ -100,7 +102,7 @@ def run_gui_loop(
     glfw.make_context_current(window)
     glfw.swap_interval(1)
 
-    imgui.create_context()
+    ctx = imgui.create_context()
     io = imgui.get_io()
     io.config_flags |= getattr(imgui.ConfigFlags, "NAV_ENABLE_KEYBOARD", 0)
     io.config_flags |= getattr(imgui.ConfigFlags, "DOCKING_ENABLE", 0)
@@ -178,7 +180,11 @@ def run_gui_loop(
 
             if imgui.begin("Llama MCP Workspace"):
                 # Left navigation rail
-                if imgui.begin_child("nav_rail", 200.0, -32.0 if not cli_drawer_open else -200.0, True):
+                if imgui.begin_child(
+                    "nav_rail",
+                    size=(200.0, -32.0 if not cli_drawer_open else -200.0),
+                    child_flags=imgui.ChildFlags.BORDERS,
+                ):
                     dot_color = (
                         (0.16, 0.72, 0.45, 1.0)
                         if snap.live and snap.ready
@@ -197,7 +203,11 @@ def run_gui_loop(
                 imgui.same_line()
 
                 # Main stage
-                if imgui.begin_child("main_stage", 0.0, -32.0 if not cli_drawer_open else -200.0, False):
+                if imgui.begin_child(
+                    "main_stage",
+                    size=(0.0, -32.0 if not cli_drawer_open else -200.0),
+                    child_flags=imgui.ChildFlags.NONE,
+                ):
                     if active_view == "Chat":
                         render_chat_view(imgui, chat_state)
                     elif active_view == "Dashboard":
@@ -247,7 +257,7 @@ def run_gui_loop(
             chat_state.client.close()
         runner.close()
         impl.shutdown()
-        imgui.destroy_context()
+        imgui.destroy_context(ctx)
         glfw.terminate()
 
     return 0

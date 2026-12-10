@@ -52,7 +52,7 @@ def render_settings_view(
     imgui_mod.separator()
 
     # Card 1: Appearance & Accent
-    if imgui_mod.begin_child("settings_appearance", 0.0, 150.0, True):
+    if imgui_mod.begin_child("settings_appearance", size=(0.0, 150.0), child_flags=imgui_mod.ChildFlags.BORDERS):
         imgui_mod.text("Appearance & Accent")
         imgui_mod.separator()
 
@@ -96,7 +96,7 @@ def render_settings_view(
     imgui_mod.end_child()
 
     # Card 2: Bridge & Desktop Integration
-    if imgui_mod.begin_child("settings_bridge", 0.0, 115.0, True):
+    if imgui_mod.begin_child("settings_bridge", size=(0.0, 115.0), child_flags=imgui_mod.ChildFlags.BORDERS):
         imgui_mod.text("Bridge & Desktop Integration")
         imgui_mod.separator()
         imgui_mod.text(f"Bridge URL: {bridge_url}   |   Poll: {poll_interval:.1f}s")
