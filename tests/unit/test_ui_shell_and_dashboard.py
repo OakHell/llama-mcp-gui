@@ -403,7 +403,7 @@ def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:
     io = SimpleNamespace(fonts=SimpleNamespace(add_font_from_file_ttf=lambda p, s: added.append((p, s))))
     im_fonts = SimpleNamespace(get_io=lambda: io)
     apply_fonts(im_fonts, {"ui": font_file, "mono": None}, scale=1.5)
-    assert added == [(str(font_file), 22.0)]
+    assert added == [(str(font_file), 26.0)]
 
     runner = BridgeCommandRunner()
     runner._history.append(

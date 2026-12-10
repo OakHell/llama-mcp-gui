@@ -10,6 +10,7 @@ from llama_mcp_gui.bridge_client import BridgeCommandRunner, BridgeHttpPoller
 from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
 from llama_mcp_gui.theme import (
     CURATED_ACCENTS,
+    RgbTuple,
     UiPreferences,
     apply_modern_theme,
     format_hex_color,
@@ -26,6 +27,7 @@ class SettingsViewState:
     prefs: UiPreferences
     hex_input: str = ""
     hex_error: str | None = None
+    preview_accent_rgb: RgbTuple | None = None
     desktop_status: str = ""
     fonts: dict[str, Path | None] | None = None
     config_state: ConfigViewState | None = None
@@ -56,7 +58,7 @@ def render_settings_view(
         imgui_mod.text("Appearance & Accent")
         imgui_mod.separator()
 
-        hovered_rgb = None
+        state.preview_accent_rgb = None
         for idx, (name, rgb) in enumerate(CURATED_ACCENTS.items()):
             if idx > 0:
                 imgui_mod.same_line()
@@ -66,13 +68,12 @@ def render_settings_view(
                 state.prefs.accent_rgb = rgb
                 state.hex_input = format_hex_color(rgb)
                 state.hex_error = None
-                apply_modern_theme(imgui_mod, accent_rgb=rgb)
                 save_ui_preferences(state.prefs)
             elif hasattr(imgui_mod, "is_item_hovered") and imgui_mod.is_item_hovered():
-                hovered_rgb = rgb
+                state.preview_accent_rgb = rgb
 
-        if hovered_rgb is not None:
-            apply_modern_theme(imgui_mod, accent_rgb=hovered_rgb)
+        effective_rgb = state.preview_accent_rgb or state.prefs.accent_rgb
+        apply_modern_theme(imgui_mod, accent_rgb=effective_rgb)
 
         changed_hex, new_hex = imgui_mod.input_text("Custom Hex (#RRGGBB)", state.hex_input, 16)
         if changed_hex:
@@ -103,6 +104,16 @@ def render_settings_view(
             imgui_mod.same_line()
             if imgui_mod.button("Use JetBrains Mono"):
                 state.prefs.font_choice = "mono"
+                save_ui_preferences(state.prefs)
+            imgui_mod.same_line()
+            imgui_mod.text(f"Font Size: {state.prefs.font_size:.0f}px")
+            imgui_mod.same_line()
+            if imgui_mod.button("-") and state.prefs.font_size > 14.0:
+                state.prefs.font_size = max(14.0, state.prefs.font_size - 1.0)
+                save_ui_preferences(state.prefs)
+            imgui_mod.same_line()
+            if imgui_mod.button("+") and state.prefs.font_size < 24.0:
+                state.prefs.font_size = min(24.0, state.prefs.font_size + 1.0)
                 save_ui_preferences(state.prefs)
     imgui_mod.end_child()
 

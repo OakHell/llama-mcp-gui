@@ -17,6 +17,7 @@ RgbaTuple = tuple[float, float, float, float]
 
 DEFAULT_ACCENT_NAME = "Silver"
 DEFAULT_ACCENT_RGB: RgbTuple = (0.784, 0.816, 0.863)  # #C8D0DC
+DEFAULT_FONT_SIZE: float = 17.0
 
 CURATED_ACCENTS: dict[str, RgbTuple] = {
     "Silver": (0.784, 0.816, 0.863),
@@ -67,6 +68,7 @@ class UiPreferences:
     accent_name: str = DEFAULT_ACCENT_NAME
     accent_rgb: RgbTuple = DEFAULT_ACCENT_RGB
     font_choice: str = "sans"  # "sans" or "mono"
+    font_size: float = DEFAULT_FONT_SIZE
 
 
 def parse_hex_color(value: str) -> RgbTuple:
@@ -146,7 +148,10 @@ def load_ui_preferences(
     font_choice = str(data.get("font_choice") or "sans")
     if font_choice not in {"sans", "mono"}:
         font_choice = "sans"
-    return UiPreferences(accent_name=name, accent_rgb=rgb, font_choice=font_choice)
+    raw_size = data.get("font_size", DEFAULT_FONT_SIZE)
+    font_size = float(raw_size) if isinstance(raw_size, (int, float)) else DEFAULT_FONT_SIZE
+    font_size = max(14.0, min(24.0, font_size))
+    return UiPreferences(accent_name=name, accent_rgb=rgb, font_choice=font_choice, font_size=font_size)
 
 
 def save_ui_preferences(
@@ -163,6 +168,7 @@ def save_ui_preferences(
         "accent_name": prefs.accent_name,
         "accent_rgb": [round(prefs.accent_rgb[0], 4), round(prefs.accent_rgb[1], 4), round(prefs.accent_rgb[2], 4)],
         "font_choice": prefs.font_choice,
+        "font_size": round(max(14.0, min(24.0, prefs.font_size)), 1),
     }
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path

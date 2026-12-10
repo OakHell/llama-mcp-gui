@@ -42,16 +42,18 @@ def test_contrast_aware_shades() -> None:
 
 
 def test_preferences_roundtrip_posix_and_windows(tmp_path: Path) -> None:
-    # Missing file returns Silver default
+    # Missing file returns Silver default + 17.0px font_size
     default_prefs = load_ui_preferences(platform="linux", home=tmp_path)
     assert default_prefs.accent_name == "Silver"
+    assert default_prefs.font_size == 17.0
 
-    custom = UiPreferences(accent_name="Custom", accent_rgb=(0.2, 0.5, 0.8))
+    custom = UiPreferences(accent_name="Custom", accent_rgb=(0.2, 0.5, 0.8), font_size=20.0)
     saved = save_ui_preferences(custom, platform="linux", home=tmp_path)
     assert saved.is_file()
     loaded = load_ui_preferences(platform="linux", home=tmp_path)
     assert loaded.accent_name == "Custom"
     assert loaded.accent_rgb == (0.2, 0.5, 0.8)
+    assert loaded.font_size == 20.0
 
     # Windows path
     win_saved = save_ui_preferences(

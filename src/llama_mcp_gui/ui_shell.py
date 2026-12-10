@@ -41,13 +41,19 @@ def _load_single_font(font_atlas: Any, path: Any, px: float, cfg: Any = None) ->
     return None
 
 
-def apply_fonts(imgui: Any, fonts: dict[str, Any], *, scale: float = 1.0) -> LoadedFontSet:
+def apply_fonts(
+    imgui: Any,
+    fonts: dict[str, Any],
+    *,
+    scale: float = 1.0,
+    base_size: float = 17.0,
+) -> LoadedFontSet:
     """Load UI sans (with merged Nerd/Mono glyphs) and JetBrains Mono fonts into ``io.fonts``."""
     io = imgui.get_io()
     font_atlas = getattr(io, "fonts", None)
     if font_atlas is None:
         return LoadedFontSet()
-    px = float(round(15.0 * max(1.0, scale)))
+    px = float(round(base_size * max(1.0, scale)))
     ui_path = fonts.get("ui")
     mono_path = fonts.get("mono")
     nerd_path = fonts.get("nerd")
@@ -164,7 +170,8 @@ def run_gui_loop(
     scale_x, _scale_y = glfw.get_window_content_scale(window)
     prefs = load_ui_preferences()
     fonts = discover_fonts()
-    loaded_fonts = apply_fonts(imgui, fonts, scale=float(scale_x))
+    loaded_font_size = prefs.font_size
+    loaded_fonts = apply_fonts(imgui, fonts, scale=float(scale_x), base_size=loaded_font_size)
     apply_modern_theme(imgui, accent_rgb=prefs.accent_rgb, scale=float(scale_x))
 
     impl = renderer_factory(window)
@@ -215,6 +222,11 @@ def run_gui_loop(
         while not glfw.window_should_close(window):
             if max_frames is not None and frames >= max_frames:
                 break
+            if prefs.font_size != loaded_font_size:
+                loaded_font_size = prefs.font_size
+                loaded_fonts = apply_fonts(imgui, fonts, scale=float(scale_x), base_size=loaded_font_size)
+                if hasattr(impl, "refresh_font_texture"):
+                    impl.refresh_font_texture()
             glfw.poll_events()
             impl.new_frame()
             imgui.new_frame()
@@ -254,7 +266,7 @@ def run_gui_loop(
                             else ("ONLINE (HTTP)" if (snap.live and snap.ready) else ("STANDBY" if snap.live else "OFFLINE"))
                         )
                     )
-                    imgui.text_colored(dot_color, f"● {status_label}")
+                    imgui.text_colored(dot_color, f"[{status_label}]")
                     imgui.separator()
                     for view_name in NAV_VIEWS:
                         pill_label = f"> {view_name}" if active_view == view_name else f"  {view_name}"
