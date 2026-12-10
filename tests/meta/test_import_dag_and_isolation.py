@@ -11,6 +11,8 @@ HEADLESS_MODULES = (
     "llama_mcp_gui",
     "llama_mcp_gui.schema_loader",
     "llama_mcp_gui.desktop_install",
+    "llama_mcp_gui.bridge_client",
+    "llama_mcp_gui.ipc_client",
     "llama_mcp_gui.app",
 )
 
