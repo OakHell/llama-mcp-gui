@@ -431,3 +431,31 @@ def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:
     runner.close()
     assert any("llama-mcp-models list" in t for t in im.texts)
     assert any("invalid ini" in t for t in im.texts)
+
+
+def test_apply_fonts_memory_ttf_and_merge_mode(tmp_path: Path) -> None:
+    from llama_mcp_gui.ui_shell import apply_fonts
+
+    ui_ttf = tmp_path / "ui.ttf"
+    mono_ttf = tmp_path / "mono.ttf"
+    ui_ttf.write_bytes(b"ui-font")
+    mono_ttf.write_bytes(b"mono-font")
+
+    calls: list[tuple[bytes, float, object | None]] = []
+
+    class _FontCfg:
+        merge_mode = False
+
+    class _Atlas:
+        def add_font_from_memory_ttf(self, data: bytes, px: float, cfg: object | None = None) -> object:
+            calls.append((data, px, cfg))
+            return object()
+
+    io = SimpleNamespace(fonts=_Atlas(), font_default=None)
+    im = SimpleNamespace(get_io=lambda: io, FontConfig=_FontCfg)
+    loaded = apply_fonts(im, {"ui": ui_ttf, "mono": mono_ttf, "nerd": mono_ttf}, scale=1.0)
+    assert loaded.sans_font is not None
+    assert loaded.mono_font is not None
+    assert io.font_default is loaded.sans_font
+    assert len(calls) == 3
+    assert getattr(calls[1][2], "merge_mode", False) is True

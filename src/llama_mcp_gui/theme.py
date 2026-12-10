@@ -229,6 +229,7 @@ def discover_fonts(
 
     found_mono: Path | None = None
     found_ui: Path | None = None
+    found_nerd: Path | None = None
     for base_dir in search_dirs:
         if not base_dir.is_dir():
             continue
@@ -237,20 +238,25 @@ def discover_fonts(
                 direct = base_dir / name
                 if direct.is_file():
                     found_mono = direct
+        nerd_direct = base_dir / "JetBrainsMonoNerdFont-Regular.ttf"
+        if found_nerd is None and nerd_direct.is_file():
+            found_nerd = nerd_direct
         for name in ui_names:
             if found_ui is None:
                 direct = base_dir / name
                 if direct.is_file():
                     found_ui = direct
-        if found_mono is not None and found_ui is not None:
+        if found_mono is not None and found_ui is not None and found_nerd is not None:
             break
 
     if found_mono is None:
         found_mono = _fc_match_font("JetBrains Mono")
+    if found_nerd is None:
+        found_nerd = _fc_match_font("JetBrainsMono Nerd Font")
     if found_ui is None:
         found_ui = _fc_match_font("sans")
 
-    return {"mono": found_mono, "ui": found_ui}
+    return {"mono": found_mono, "ui": found_ui, "nerd": found_nerd}
 
 
 def apply_modern_theme(
@@ -296,7 +302,7 @@ def apply_modern_theme(
         ("HEADER", shades.subtle),
         ("HEADER_HOVERED", shades.hover),
         ("HEADER_ACTIVE", shades.active),
-        ("BUTTON", INPUT_BG),
+        ("BUTTON", shades.subtle),
         ("BUTTON_HOVERED", shades.hover),
         ("BUTTON_ACTIVE", shades.active),
         ("TAB", SURFACE_BG),
@@ -305,6 +311,7 @@ def apply_modern_theme(
         ("CHECK_MARK", shades.base),
         ("SLIDER_GRAB", shades.base),
         ("SLIDER_GRAB_ACTIVE", shades.active),
+        ("TEXT_SELECTED_BG", shades.subtle),
     ):
         if hasattr(col_enum, attr):
             colors[getattr(col_enum, attr)] = rgba

@@ -70,6 +70,30 @@ class _StubImgui:
     def end_child(self) -> None:
         return None
 
+    def get_content_region_avail(self) -> tuple[float, float]:
+        return (900.0, 600.0)
+
+    def push_item_width(self, _w: float) -> None:
+        return None
+
+    def pop_item_width(self) -> None:
+        return None
+
+    def begin_combo(self, _label: str, _preview: str) -> bool:
+        return True
+
+    def end_combo(self) -> None:
+        return None
+
+    def selectable(self, label: str, selected: bool = False) -> tuple[bool, bool]:
+        return (label == self.text_overrides.get("Preset"), selected)
+
+    def set_scroll_here_y(self, _center_y_ratio: float = 0.5) -> None:
+        return None
+
+    def is_item_hovered(self) -> bool:
+        return False
+
 
 class _FakeIpcClient:
     def __init__(self, events: list[dict[str, Any]] | None = None) -> None:
@@ -143,8 +167,8 @@ def test_chat_view_session_and_prompt_flow() -> None:
     # Send prompt + update preset/ctx/@file
     im_send = _StubImgui(
         clicked_buttons={"Send"},
-        text_overrides={"Preset": "reasoner", "@file": "a.py", "Prompt": "explain"},
-        int_overrides={"Context (/ctx)": 4096},
+        text_overrides={"Preset": "reasoner", "@file": "a.py", "##prompt_input": "explain"},
+        int_overrides={"/ctx": 4096},
     )
     render_chat_view(im_send, state)
     assert fake_client.presets == ["reasoner"]

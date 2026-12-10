@@ -29,10 +29,12 @@ from llama_mcp_gui.views.settings_view import SettingsViewState, render_settings
 NAV_VIEWS = ("Chat", "Models", "Dashboard", "Enterprise", "Settings")
 
 
-def _load_single_font(font_atlas: Any, path: Any, px: float) -> Any:
+def _load_single_font(font_atlas: Any, path: Any, px: float, cfg: Any = None) -> Any:
     if path is None:
         return None
     if hasattr(font_atlas, "add_font_from_memory_ttf"):
+        if cfg is not None:
+            return font_atlas.add_font_from_memory_ttf(path.read_bytes(), px, cfg)
         return font_atlas.add_font_from_memory_ttf(path.read_bytes(), px)
     if hasattr(font_atlas, "add_font_from_file_ttf"):
         return font_atlas.add_font_from_file_ttf(str(path), px)
@@ -40,7 +42,7 @@ def _load_single_font(font_atlas: Any, path: Any, px: float) -> Any:
 
 
 def apply_fonts(imgui: Any, fonts: dict[str, Any], *, scale: float = 1.0) -> LoadedFontSet:
-    """Load UI sans and JetBrains Mono fonts into ``io.fonts`` before ``GlfwRenderer`` init."""
+    """Load UI sans (with merged Nerd/Mono glyphs) and JetBrains Mono fonts into ``io.fonts``."""
     io = imgui.get_io()
     font_atlas = getattr(io, "fonts", None)
     if font_atlas is None:
@@ -48,7 +50,13 @@ def apply_fonts(imgui: Any, fonts: dict[str, Any], *, scale: float = 1.0) -> Loa
     px = float(round(15.0 * max(1.0, scale)))
     ui_path = fonts.get("ui")
     mono_path = fonts.get("mono")
+    nerd_path = fonts.get("nerd")
     sans_font = _load_single_font(font_atlas, ui_path, px)
+    merge_path = nerd_path or mono_path
+    if sans_font is not None and merge_path is not None and hasattr(imgui, "FontConfig"):
+        cfg = imgui.FontConfig()
+        cfg.merge_mode = True
+        _load_single_font(font_atlas, merge_path, px, cfg)
     mono_font = _load_single_font(font_atlas, mono_path, px)
     default_font = sans_font or mono_font
     if default_font is not None and hasattr(io, "font_default"):

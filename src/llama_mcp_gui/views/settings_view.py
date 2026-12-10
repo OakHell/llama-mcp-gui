@@ -56,6 +56,7 @@ def render_settings_view(
         imgui_mod.text("Appearance & Accent")
         imgui_mod.separator()
 
+        hovered_rgb = None
         for idx, (name, rgb) in enumerate(CURATED_ACCENTS.items()):
             if idx > 0:
                 imgui_mod.same_line()
@@ -67,6 +68,11 @@ def render_settings_view(
                 state.hex_error = None
                 apply_modern_theme(imgui_mod, accent_rgb=rgb)
                 save_ui_preferences(state.prefs)
+            elif hasattr(imgui_mod, "is_item_hovered") and imgui_mod.is_item_hovered():
+                hovered_rgb = rgb
+
+        if hovered_rgb is not None:
+            apply_modern_theme(imgui_mod, accent_rgb=hovered_rgb)
 
         changed_hex, new_hex = imgui_mod.input_text("Custom Hex (#RRGGBB)", state.hex_input, 16)
         if changed_hex:
