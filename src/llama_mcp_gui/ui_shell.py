@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import threading
 import time
 from typing import Any
@@ -71,7 +70,6 @@ def run_gui_loop(
 
         imgui_mod = _imgui
     if gl_mod is None:  # pragma: no cover
-        logging.getLogger("OpenGL.arrays.numpymodule").setLevel(logging.CRITICAL)
         from OpenGL import GL as _gl
 
         gl_mod = _gl

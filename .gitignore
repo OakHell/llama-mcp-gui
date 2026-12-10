@@ -32,3 +32,4 @@ assets/demos/*.gif
 
 # Local-only bootstrapping tests
 tests/local/
+imgui.ini

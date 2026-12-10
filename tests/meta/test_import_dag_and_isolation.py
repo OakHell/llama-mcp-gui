@@ -69,11 +69,16 @@ def test_ui_modules_import_cleanly_in_isolation(module_name: str) -> None:
     assert proc.returncode == 0, f"Failed importing {module_name}: {proc.stderr}"
 
 
-def test_pyproject_does_not_declare_numpy() -> None:
-    import tomllib
-    from pathlib import Path
-
-    pyproject = Path(__file__).resolve().parent.parent.parent / "pyproject.toml"
-    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    deps = [str(d).lower() for d in data.get("project", {}).get("dependencies", [])]
-    assert all("numpy" not in d for d in deps), f"Unexpected numpy dependency in {deps}"
+@pytest.mark.parametrize("module_name", HEADLESS_MODULES)
+def test_headless_modules_do_not_import_numpy(module_name: str) -> None:
+    code = (
+        f"import sys, {module_name}; "
+        "assert 'numpy' not in sys.modules, f'Unexpected numpy import in {module_name}'"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
