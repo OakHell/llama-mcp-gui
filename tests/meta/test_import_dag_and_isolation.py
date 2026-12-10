@@ -67,3 +67,13 @@ def test_ui_modules_import_cleanly_in_isolation(module_name: str) -> None:
         check=False,
     )
     assert proc.returncode == 0, f"Failed importing {module_name}: {proc.stderr}"
+
+
+def test_pyproject_does_not_declare_numpy() -> None:
+    import tomllib
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parent.parent.parent / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    deps = [str(d).lower() for d in data.get("project", {}).get("dependencies", [])]
+    assert all("numpy" not in d for d in deps), f"Unexpected numpy dependency in {deps}"
