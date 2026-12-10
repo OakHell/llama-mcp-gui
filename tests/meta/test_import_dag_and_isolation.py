@@ -1,0 +1,43 @@
+"""Import-order safety, DAG, and headless isolation tests for llama-mcp-gui."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+HEADLESS_MODULES = (
+    "llama_mcp_gui",
+    "llama_mcp_gui.schema_loader",
+    "llama_mcp_gui.app",
+)
+
+GUI_MODULES = ("slimgui", "glfw", "OpenGL")
+
+
+@pytest.mark.parametrize("module_name", HEADLESS_MODULES)
+def test_module_imports_cleanly_in_isolation(module_name: str) -> None:
+    proc = subprocess.run(
+        [sys.executable, "-c", f"import {module_name}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Failed importing {module_name}: {proc.stderr}"
+
+
+@pytest.mark.parametrize("module_name", HEADLESS_MODULES)
+def test_headless_modules_do_not_import_gui_stack(module_name: str) -> None:
+    code = (
+        f"import sys, {module_name}; "
+        f"loaded = [m for m in {GUI_MODULES!r} if m in sys.modules]; "
+        "assert not loaded, f'Unexpected GUI imports: {loaded}'"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
