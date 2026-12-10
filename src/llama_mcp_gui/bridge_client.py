@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,18 @@ class CommandResult:
     stderr: str
     duration_ms: float
     raw_stdout: str = ""
+
+
+@dataclass(frozen=True)
+class CommandLogEntry:
+    """Recorded CLI command invocation and result for the bottom terminal drawer."""
+
+    command: list[str]
+    exit_code: int
+    duration_ms: float
+    stdout: str
+    stderr: str
+    timestamp: float
 
 
 @dataclass(frozen=True)
@@ -118,9 +131,30 @@ def parse_prometheus_text(text: str) -> list[PrometheusSample]:
 class BridgeCommandRunner:
     """Bounded thread-pool runner for non-blocking ``llama-mcp-* --json --no-prompt`` calls."""
 
-    def __init__(self, *, max_workers: int = 2, platform: str | None = None) -> None:
+    def __init__(self, *, max_workers: int = 2, platform: str | None = None, max_history: int = 100) -> None:
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="bridge-cli")
         self._platform = platform
+        self._history_lock = threading.Lock()
+        self._history: deque[CommandLogEntry] = deque(maxlen=max_history)
+
+    def history(self, limit: int = 50) -> list[CommandLogEntry]:
+        """Return the most recent CLI command log entries (newest last)."""
+        with self._history_lock:
+            if limit <= 0:
+                return []
+            return list(self._history)[-limit:]
+
+    def _record_history(self, cmd: list[str], result: CommandResult) -> None:
+        entry = CommandLogEntry(
+            command=cmd,
+            exit_code=result.exit_code,
+            duration_ms=result.duration_ms,
+            stdout=result.raw_stdout,
+            stderr=result.stderr,
+            timestamp=time.time(),
+        )
+        with self._history_lock:
+            self._history.append(entry)
 
     def run_async(
         self,
@@ -195,7 +229,7 @@ class BridgeCommandRunner:
             except json.JSONDecodeError:
                 parsed = None
 
-        return CommandResult(
+        result = CommandResult(
             ok=proc.returncode == 0,
             exit_code=proc.returncode,
             stdout_json=parsed,
@@ -203,6 +237,8 @@ class BridgeCommandRunner:
             duration_ms=duration_ms,
             raw_stdout=proc.stdout,
         )
+        self._record_history(cmd, result)
+        return result
 
     def close(self) -> None:
         """Shut down the worker pool."""

@@ -13,6 +13,7 @@ HEADLESS_MODULES = (
     "llama_mcp_gui.desktop_install",
     "llama_mcp_gui.bridge_client",
     "llama_mcp_gui.ipc_client",
+    "llama_mcp_gui.theme",
     "llama_mcp_gui.app",
 )
 
@@ -55,6 +56,7 @@ def test_headless_modules_do_not_import_gui_stack(module_name: str) -> None:
         "llama_mcp_gui.views.models_view",
         "llama_mcp_gui.views.config_view",
         "llama_mcp_gui.views.enterprise_view",
+        "llama_mcp_gui.views.settings_view",
     ),
 )
 def test_ui_modules_import_cleanly_in_isolation(module_name: str) -> None:

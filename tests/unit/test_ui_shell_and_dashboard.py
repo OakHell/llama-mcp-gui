@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,7 +11,8 @@ import pytest
 
 from llama_mcp_gui import app
 from llama_mcp_gui.bridge_client import BridgeHealthSnapshot, CommandResult
-from llama_mcp_gui.ui_shell import apply_dark_green_theme, run_gui_loop
+from llama_mcp_gui.theme import apply_modern_theme
+from llama_mcp_gui.ui_shell import run_gui_loop
 from llama_mcp_gui.views.dashboard import DashboardState, render_dashboard
 
 
@@ -204,7 +206,7 @@ class _FakeRenderer:
 
 def test_apply_dark_green_theme_and_gui_loop_headless() -> None:
     fake_imgui = _FakeImgui()
-    apply_dark_green_theme(fake_imgui, scale=1.5)
+    apply_modern_theme(fake_imgui, scale=1.5)
     assert fake_imgui.style.scaled == [1.5]
     assert "BUTTON" in fake_imgui.style.colors
 
@@ -316,3 +318,62 @@ def test_gui_loop_menu_actions_and_placeholder_view(monkeypatch: pytest.MonkeyPa
     )
     assert rc == 0
     assert any("Interactive Chat" in t for t in fake_imgui.texts)
+
+
+def test_gui_loop_cli_drawer_toggle_and_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    fake_imgui = _FakeImgui(
+        clicked_buttons={">_ Terminal (0 commands) [Ctrl+`]"},
+        clicked_menus={"Settings"},
+    )
+    fake_glfw = _FakeGlfw()
+    rc = run_gui_loop(
+        poll_interval=0.05,
+        glfw_mod=fake_glfw,
+        imgui_mod=fake_imgui,
+        gl_mod=_FakeGl(),
+        renderer_cls=_FakeRenderer,
+        max_frames=1,
+    )
+    assert rc == 0
+    assert any("Appearance & Accent" in t for t in fake_imgui.texts)
+
+
+def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:
+    from llama_mcp_gui.bridge_client import BridgeCommandRunner, CommandLogEntry
+    from llama_mcp_gui.ui_shell import _load_fonts_into_io, _render_cli_drawer
+
+    font_file = tmp_path / "Inter-Regular.ttf"
+    font_file.write_text("", encoding="utf-8")
+    added: list[tuple[str, float]] = []
+    io = SimpleNamespace(fonts=SimpleNamespace(add_font_from_file_ttf=lambda p, s: added.append((p, s))))
+    _load_fonts_into_io(io, {"ui": font_file, "mono": None}, 1.5)
+    assert added == [(str(font_file), 22.5)]
+
+    runner = BridgeCommandRunner()
+    runner._history.append(
+        CommandLogEntry(
+            command=["llama-mcp-models", "list"],
+            exit_code=0,
+            duration_ms=12.3,
+            stdout='{"models": []}',
+            stderr="",
+            timestamp=1.0,
+        )
+    )
+    runner._history.append(
+        CommandLogEntry(
+            command=["llama-mcp-config", "validate"],
+            exit_code=1,
+            duration_ms=4.5,
+            stdout="",
+            stderr="invalid ini",
+            timestamp=2.0,
+        )
+    )
+    im = _FakeImgui()
+    _render_cli_drawer(im, runner)
+    runner.close()
+    assert any("llama-mcp-models list" in t for t in im.texts)
+    assert any("invalid ini" in t for t in im.texts)

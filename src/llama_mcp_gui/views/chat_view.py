@@ -87,10 +87,15 @@ def render_chat_view(
     imgui_mod.separator()
     if imgui_mod.begin_child("chat_transcript", 0.0, 240.0, True):
         if not state.transcript:
-            imgui_mod.text("No messages yet.")
+            imgui_mod.text("Ask concisely or run @file /ctx...")
         else:
             for role, msg in state.transcript:
-                imgui_mod.text(f"[{role}] {msg}")
+                if role == "user":
+                    imgui_mod.text_colored((0.784, 0.816, 0.863, 1.0), f"You: {msg}")
+                elif role == "system":
+                    imgui_mod.text_colored((0.92, 0.72, 0.18, 1.0), f"System: {msg}")
+                else:
+                    imgui_mod.text(f"Assistant: {msg}")
     imgui_mod.end_child()
 
     changed_prompt, new_prompt = imgui_mod.input_text("Prompt", state.prompt_input, 1024)

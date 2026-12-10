@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from llama_mcp_gui.bridge_client import BridgeHealthSnapshot, CommandResult
 from llama_mcp_gui.views.chat_view import ChatViewState, render_chat_view
@@ -245,3 +248,56 @@ def test_views_additional_buttons_and_error_states() -> None:
     im_e_ok = _StubImgui()
     render_enterprise_view(im_e_ok, c_poller, e_runner, e_state)
     assert any("status" in t for t in im_e_ok.texts)
+
+
+def test_settings_view_accent_hex_and_desktop_buttons(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from pathlib import Path as _Path
+
+    from llama_mcp_gui.theme import UiPreferences
+    from llama_mcp_gui.views.settings_view import SettingsViewState, render_settings_view
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(_Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr("llama_mcp_gui.views.settings_view.install_desktop_entry", lambda: {"platform": "linux"})
+    monkeypatch.setattr("llama_mcp_gui.views.settings_view.uninstall_desktop_entry", lambda: {"platform": "linux"})
+
+    class _SettingsImgui(_StubImgui):
+        class Col:
+            WINDOW_BG = "WINDOW_BG"
+            BUTTON = "BUTTON"
+            TAB_ACTIVE = "TAB_ACTIVE"
+
+        def __init__(self, **kw: Any) -> None:
+            super().__init__(**kw)
+            self._style = type("S", (), {"colors": {}, "window_rounding": 0.0})()
+
+        def style_colors_dark(self) -> None:
+            return None
+
+        def get_style(self) -> Any:
+            return self._style
+
+    runner: Any = _FakeRunner()
+    poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok"))
+    state = SettingsViewState(prefs=UiPreferences(), fonts={"mono": None, "ui": None})
+
+    # Click curated accent + Apply Hex (valid) + Install/Uninstall Desktop
+    im1 = _SettingsImgui(
+        clicked_buttons={"Mint", "Apply Hex", "Install OS Desktop Launcher", "Uninstall OS Desktop Launcher"},
+        text_overrides={"Custom Hex (#RRGGBB)": "#288A5B"},
+    )
+    render_settings_view(im1, poller, runner, state)
+    assert state.prefs.accent_name == "Custom"
+    assert state.hex_error is None
+    assert "Uninstalled for linux" in state.desktop_status
+
+    # Invalid hex
+    im2 = _SettingsImgui(
+        clicked_buttons={"Apply Hex"},
+        text_overrides={"Custom Hex (#RRGGBB)": "#BAD"},
+    )
+    render_settings_view(im2, poller, runner, state)
+    assert state.hex_error is not None

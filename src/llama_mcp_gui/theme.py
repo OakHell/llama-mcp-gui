@@ -1,0 +1,267 @@
+"""Modern dark theme, curated + custom accent colors, font discovery, and UI preferences."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+RgbTuple = tuple[float, float, float]
+RgbaTuple = tuple[float, float, float, float]
+
+DEFAULT_ACCENT_NAME = "Silver"
+DEFAULT_ACCENT_RGB: RgbTuple = (0.784, 0.816, 0.863)  # #C8D0DC
+
+CURATED_ACCENTS: dict[str, RgbTuple] = {
+    "Silver": (0.784, 0.816, 0.863),
+    "Forest Green": (0.157, 0.541, 0.357),
+    "Mint": (0.290, 0.780, 0.620),
+    "Ice Blue": (0.450, 0.740, 0.940),
+    "Cobalt": (0.240, 0.480, 0.920),
+    "Amber": (0.920, 0.680, 0.220),
+    "Coral": (0.920, 0.420, 0.360),
+    "Violet": (0.620, 0.460, 0.920),
+    "Rose": (0.880, 0.380, 0.580),
+}
+
+# Muted dark charcoal / slate surfaces
+CANVAS_BG: RgbaTuple = (0.067, 0.075, 0.090, 1.0)     # #111317
+SURFACE_BG: RgbaTuple = (0.090, 0.102, 0.129, 1.0)    # #171A21
+INPUT_BG: RgbaTuple = (0.122, 0.141, 0.176, 1.0)      # #1F242D
+BORDER_COL: RgbaTuple = (0.200, 0.224, 0.275, 0.65)
+TEXT_PRIMARY: RgbaTuple = (0.920, 0.935, 0.960, 1.0)
+TEXT_MUTED: RgbaTuple = (0.580, 0.620, 0.690, 1.0)
+
+
+@dataclass(frozen=True)
+class AccentShades:
+    """Derived accent shades with contrast-aware foreground text."""
+
+    base: RgbaTuple
+    hover: RgbaTuple
+    active: RgbaTuple
+    subtle: RgbaTuple
+    text_on_accent: RgbaTuple
+
+
+@dataclass
+class UiPreferences:
+    """Persisted UI appearance and accent preferences."""
+
+    accent_name: str = DEFAULT_ACCENT_NAME
+    accent_rgb: RgbTuple = DEFAULT_ACCENT_RGB
+
+
+def parse_hex_color(value: str) -> RgbTuple:
+    """Parse ``#RRGGBB`` or ``RRGGBB`` into normalized ``(r, g, b)`` floats."""
+    cleaned = value.strip().lstrip("#")
+    if len(cleaned) != 6:
+        raise ValueError(f"Expected 6-digit hex color, got {value!r}")
+    r = int(cleaned[0:2], 16) / 255.0
+    g = int(cleaned[2:4], 16) / 255.0
+    b = int(cleaned[4:6], 16) / 255.0
+    return (round(r, 3), round(g, 3), round(b, 3))
+
+
+def format_hex_color(rgb: RgbTuple) -> str:
+    """Format normalized ``(r, g, b)`` floats as ``#RRGGBB``."""
+    r = max(0, min(255, round(rgb[0] * 255)))
+    g = max(0, min(255, round(rgb[1] * 255)))
+    b = max(0, min(255, round(rgb[2] * 255)))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def derive_accent_shades(rgb: RgbTuple) -> AccentShades:
+    """Derive hover, active, subtle, and contrast-aware text colors from an RGB accent."""
+    r, g, b = (max(0.0, min(1.0, c)) for c in rgb)
+    luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    text_on_accent: RgbaTuple = (0.07, 0.08, 0.10, 1.0) if luminance > 0.55 else (0.96, 0.97, 0.99, 1.0)
+    hover = (min(1.0, r * 1.10), min(1.0, g * 1.10), min(1.0, b * 1.10), 1.0)
+    active = (max(0.0, r * 0.85), max(0.0, g * 0.85), max(0.0, b * 0.85), 1.0)
+    subtle = (r, g, b, 0.22)
+    return AccentShades(
+        base=(r, g, b, 1.0),
+        hover=hover,
+        active=active,
+        subtle=subtle,
+        text_on_accent=text_on_accent,
+    )
+
+
+def ui_prefs_path(
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Return the platform-specific path for ``ui_prefs.json``."""
+    plat = (platform if platform is not None else sys.platform).lower()
+    resolved_home = home if home is not None else Path.home()
+    resolved_env = env if env is not None else os.environ
+    if plat.startswith("win"):
+        local_app_data = Path(resolved_env.get("LOCALAPPDATA") or (resolved_home / "AppData" / "Local"))
+        return local_app_data / "llama-mcp-gui" / "ui_prefs.json"
+    return resolved_home / ".local" / "state" / "llama-mcp-gui" / "ui_prefs.json"
+
+
+def load_ui_preferences(
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> UiPreferences:
+    """Load persisted UI preferences, falling back to Silver defaults."""
+    path = ui_prefs_path(platform=platform, home=home, env=env)
+    if not path.is_file():
+        return UiPreferences()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return UiPreferences()
+    if not isinstance(data, dict):
+        return UiPreferences()
+    name = str(data.get("accent_name") or DEFAULT_ACCENT_NAME)
+    raw_rgb = data.get("accent_rgb")
+    if isinstance(raw_rgb, list) and len(raw_rgb) == 3 and all(isinstance(v, (int, float)) for v in raw_rgb):
+        rgb: RgbTuple = (float(raw_rgb[0]), float(raw_rgb[1]), float(raw_rgb[2]))
+    else:
+        rgb = CURATED_ACCENTS.get(name, DEFAULT_ACCENT_RGB)
+    return UiPreferences(accent_name=name, accent_rgb=rgb)
+
+
+def save_ui_preferences(
+    prefs: UiPreferences,
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Persist UI preferences to ``ui_prefs.json``."""
+    path = ui_prefs_path(platform=platform, home=home, env=env)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "accent_name": prefs.accent_name,
+        "accent_rgb": [round(prefs.accent_rgb[0], 4), round(prefs.accent_rgb[1], 4), round(prefs.accent_rgb[2], 4)],
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def discover_fonts(
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+) -> dict[str, Path | None]:
+    """Discover JetBrains Mono and a clean system UI sans font across Linux/FreeBSD/macOS/Windows."""
+    plat = (platform if platform is not None else sys.platform).lower()
+    resolved_home = home if home is not None else Path.home()
+
+    if plat.startswith("win"):
+        search_dirs = [Path("C:/Windows/Fonts"), resolved_home / "AppData/Local/Microsoft/Windows/Fonts"]
+    elif plat == "darwin":
+        search_dirs = [
+            resolved_home / "Library/Fonts",
+            Path("/Library/Fonts"),
+            Path("/System/Library/Fonts"),
+            Path("/System/Library/Fonts/Supplemental"),
+        ]
+    else:
+        search_dirs = [
+            resolved_home / ".local/share/fonts",
+            Path("/usr/local/share/fonts"),
+            Path("/usr/share/fonts"),
+        ]
+
+    mono_names = ("JetBrainsMono-Regular.ttf", "JetBrainsMonoNerdFont-Regular.ttf")
+    ui_names = (
+        "Inter-Regular.ttf",
+        "segoeui.ttf",
+        "SFNS.ttf",
+        "HelveticaNeue.ttc",
+        "Cantarell-Regular.ttf",
+        "NotoSans-Regular.ttf",
+        "LiberationSans-Regular.ttf",
+    )
+
+    found_mono: Path | None = None
+    found_ui: Path | None = None
+    for base_dir in search_dirs:
+        if not base_dir.is_dir():
+            continue
+        for name in mono_names:
+            if found_mono is None:
+                direct = base_dir / name
+                if direct.is_file():
+                    found_mono = direct
+        for name in ui_names:
+            if found_ui is None:
+                direct = base_dir / name
+                if direct.is_file():
+                    found_ui = direct
+        if found_mono is not None and found_ui is not None:
+            break
+
+    return {"mono": found_mono, "ui": found_ui}
+
+
+def apply_modern_theme(
+    imgui_mod: Any,
+    *,
+    accent_rgb: RgbTuple = DEFAULT_ACCENT_RGB,
+    scale: float = 1.0,
+) -> AccentShades:
+    """Apply rounded modern dark geometry and muted slate palette with the given accent."""
+    imgui_mod.style_colors_dark()
+    style = imgui_mod.get_style()
+
+    for attr, val in (
+        ("window_rounding", 10.0),
+        ("child_rounding", 10.0),
+        ("frame_rounding", 8.0),
+        ("popup_rounding", 8.0),
+        ("grab_rounding", 6.0),
+        ("tab_rounding", 8.0),
+        ("window_border_size", 1.0),
+        ("child_border_size", 1.0),
+        ("frame_border_size", 1.0),
+    ):
+        if hasattr(style, attr):
+            setattr(style, attr, val)
+
+    if scale > 0.0 and scale != 1.0 and hasattr(style, "scale_all_sizes"):
+        style.scale_all_sizes(scale)
+
+    shades = derive_accent_shades(accent_rgb)
+    colors = style.colors
+    col_enum = imgui_mod.Col
+    for attr, rgba in (
+        ("WINDOW_BG", CANVAS_BG),
+        ("CHILD_BG", SURFACE_BG),
+        ("POPUP_BG", SURFACE_BG),
+        ("FRAME_BG", INPUT_BG),
+        ("FRAME_BG_HOVERED", (0.16, 0.18, 0.22, 1.0)),
+        ("FRAME_BG_ACTIVE", (0.19, 0.22, 0.27, 1.0)),
+        ("BORDER", BORDER_COL),
+        ("TEXT", TEXT_PRIMARY),
+        ("TEXT_DISABLED", TEXT_MUTED),
+        ("HEADER", shades.subtle),
+        ("HEADER_HOVERED", shades.hover),
+        ("HEADER_ACTIVE", shades.active),
+        ("BUTTON", INPUT_BG),
+        ("BUTTON_HOVERED", shades.hover),
+        ("BUTTON_ACTIVE", shades.active),
+        ("TAB", SURFACE_BG),
+        ("TAB_HOVERED", shades.hover),
+        ("TAB_ACTIVE", shades.base),
+        ("CHECK_MARK", shades.base),
+        ("SLIDER_GRAB", shades.base),
+        ("SLIDER_GRAB_ACTIVE", shades.active),
+    ):
+        if hasattr(col_enum, attr):
+            colors[getattr(col_enum, attr)] = rgba
+
+    return shades

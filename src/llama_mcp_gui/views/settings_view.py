@@ -1,0 +1,117 @@
+"""Dedicated Settings view with Appearance & Accent, Bridge & Desktop, and Runtime Config cards."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from llama_mcp_gui.bridge_client import BridgeCommandRunner, BridgeHttpPoller
+from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
+from llama_mcp_gui.theme import (
+    CURATED_ACCENTS,
+    UiPreferences,
+    apply_modern_theme,
+    format_hex_color,
+    parse_hex_color,
+    save_ui_preferences,
+)
+from llama_mcp_gui.views.config_view import ConfigViewState, render_config_view
+
+
+@dataclass
+class SettingsViewState:
+    """Mutable UI state for the Settings view."""
+
+    prefs: UiPreferences
+    hex_input: str = ""
+    hex_error: str | None = None
+    desktop_status: str = ""
+    fonts: dict[str, Path | None] | None = None
+    config_state: ConfigViewState | None = None
+
+    def __post_init__(self) -> None:
+        if not self.hex_input:
+            self.hex_input = format_hex_color(self.prefs.accent_rgb)
+        if self.config_state is None:
+            self.config_state = ConfigViewState()
+
+
+def render_settings_view(
+    imgui_mod: Any,
+    poller: BridgeHttpPoller,
+    runner: BridgeCommandRunner,
+    state: SettingsViewState,
+    *,
+    bridge_url: str = "http://127.0.0.1:8080",
+    workspace: str | None = None,
+    poll_interval: float = 2.0,
+) -> None:
+    """Render the structured Settings view."""
+    imgui_mod.text("Settings")
+    imgui_mod.separator()
+
+    # Card 1: Appearance & Accent
+    if imgui_mod.begin_child("settings_appearance", 0.0, 150.0, True):
+        imgui_mod.text("Appearance & Accent")
+        imgui_mod.separator()
+
+        for idx, (name, rgb) in enumerate(CURATED_ACCENTS.items()):
+            if idx > 0:
+                imgui_mod.same_line()
+            label = f"*{name}*" if state.prefs.accent_name == name else name
+            if imgui_mod.button(label):
+                state.prefs.accent_name = name
+                state.prefs.accent_rgb = rgb
+                state.hex_input = format_hex_color(rgb)
+                state.hex_error = None
+                apply_modern_theme(imgui_mod, accent_rgb=rgb)
+                save_ui_preferences(state.prefs)
+
+        changed_hex, new_hex = imgui_mod.input_text("Custom Hex (#RRGGBB)", state.hex_input, 16)
+        if changed_hex:
+            state.hex_input = new_hex
+        imgui_mod.same_line()
+        if imgui_mod.button("Apply Hex"):
+            try:
+                rgb = parse_hex_color(state.hex_input)
+                state.prefs.accent_name = "Custom"
+                state.prefs.accent_rgb = rgb
+                state.hex_error = None
+                apply_modern_theme(imgui_mod, accent_rgb=rgb)
+                save_ui_preferences(state.prefs)
+            except ValueError as exc:
+                state.hex_error = str(exc)
+
+        if state.hex_error:
+            imgui_mod.text_colored((0.90, 0.35, 0.35, 1.0), state.hex_error)
+
+        if state.fonts is not None:
+            mono = state.fonts.get("mono")
+            ui_font = state.fonts.get("ui")
+            imgui_mod.text(
+                f"Fonts: UI={ui_font.name if ui_font else 'ImGui Default'}, "
+                f"Mono={mono.name if mono else 'ImGui Default'}"
+            )
+    imgui_mod.end_child()
+
+    # Card 2: Bridge & Desktop Integration
+    if imgui_mod.begin_child("settings_bridge", 0.0, 115.0, True):
+        imgui_mod.text("Bridge & Desktop Integration")
+        imgui_mod.separator()
+        imgui_mod.text(f"Bridge URL: {bridge_url}   |   Poll: {poll_interval:.1f}s")
+        imgui_mod.text(f"Workspace: {workspace or '(default)'}")
+        if imgui_mod.button("Install OS Desktop Launcher"):
+            res = install_desktop_entry()
+            state.desktop_status = f"Installed for {res['platform']}"
+        imgui_mod.same_line()
+        if imgui_mod.button("Uninstall OS Desktop Launcher"):
+            res = uninstall_desktop_entry()
+            state.desktop_status = f"Uninstalled for {res['platform']}"
+        if state.desktop_status:
+            imgui_mod.text(state.desktop_status)
+    imgui_mod.end_child()
+
+    # Card 3: Runtime Configuration
+    if state.config_state is not None:
+        render_config_view(imgui_mod, poller, runner, state.config_state)
