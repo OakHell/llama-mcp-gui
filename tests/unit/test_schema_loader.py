@@ -69,7 +69,7 @@ def test_app_check_schema_failure(tmp_path: Path, capsys: pytest.CaptureFixture[
 
 
 def test_app_default_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
-    rc = app.main([])
+    rc = app.main(["--no-register-desktop"])
     assert rc == 0
     captured = capsys.readouterr()
     assert "llama-mcp-gui" in captured.out

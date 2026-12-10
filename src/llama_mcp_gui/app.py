@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from llama_mcp_gui import __version__
+from llama_mcp_gui.desktop_install import (
+    ensure_desktop_registered,
+    install_desktop_entry,
+    uninstall_desktop_entry,
+)
 from llama_mcp_gui.schema_loader import load_schema
 
 
@@ -33,6 +39,27 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Validate the vendored (or --schema) JSON schema and exit.",
     )
+    parser.add_argument(
+        "--install-desktop",
+        action="store_true",
+        help="Install the OS desktop launcher entry and icon, then exit.",
+    )
+    parser.add_argument(
+        "--uninstall-desktop",
+        action="store_true",
+        help="Remove the OS desktop launcher entry, icon, and marker, then exit.",
+    )
+    parser.add_argument(
+        "--no-register-desktop",
+        action="store_true",
+        help="Skip automatic first-run desktop launcher registration.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit machine-readable JSON output for desktop registration commands.",
+    )
     return parser
 
 
@@ -53,6 +80,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print("Schema OK")
         return 0
+
+    if args.install_desktop:
+        result = install_desktop_entry()
+        if args.json_output:
+            print(json.dumps(result))
+        else:
+            print(f"Installed desktop entry for {result['platform']}")
+        return 0
+
+    if args.uninstall_desktop:
+        result = uninstall_desktop_entry()
+        if args.json_output:
+            print(json.dumps(result))
+        else:
+            print(f"Uninstalled desktop entry for {result['platform']}")
+        return 0
+
+    if not args.no_register_desktop:
+        ensure_desktop_registered()
 
     parser.print_help()
     return 0

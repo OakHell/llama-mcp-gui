@@ -10,6 +10,7 @@ import pytest
 HEADLESS_MODULES = (
     "llama_mcp_gui",
     "llama_mcp_gui.schema_loader",
+    "llama_mcp_gui.desktop_install",
     "llama_mcp_gui.app",
 )
 
