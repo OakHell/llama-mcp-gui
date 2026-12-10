@@ -44,3 +44,14 @@ def test_headless_modules_do_not_import_gui_stack(module_name: str) -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+@pytest.mark.parametrize("module_name", ("llama_mcp_gui.ui_shell", "llama_mcp_gui.views.dashboard"))
+def test_ui_modules_import_cleanly_in_isolation(module_name: str) -> None:
+    proc = subprocess.run(
+        [sys.executable, "-c", f"import {module_name}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Failed importing {module_name}: {proc.stderr}"

@@ -1,0 +1,306 @@
+"""Unit tests for ui_shell.py and views/dashboard.py using headless stubs."""
+
+from __future__ import annotations
+
+from concurrent.futures import Future
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from llama_mcp_gui import app
+from llama_mcp_gui.bridge_client import BridgeHealthSnapshot, CommandResult
+from llama_mcp_gui.ui_shell import apply_dark_green_theme, run_gui_loop
+from llama_mcp_gui.views.dashboard import DashboardState, render_dashboard
+
+
+class _FakeStyle:
+    def __init__(self) -> None:
+        self.colors: dict[Any, tuple[float, float, float, float]] = {}
+        self.scaled: list[float] = []
+
+    def scale_all_sizes(self, scale: float) -> None:
+        self.scaled.append(scale)
+
+
+class _FakeImgui:
+    class ConfigFlags:
+        NAV_ENABLE_KEYBOARD = 1
+        DOCKING_ENABLE = 2
+
+    class Col:
+        HEADER = "HEADER"
+        HEADER_HOVERED = "HEADER_HOVERED"
+        HEADER_ACTIVE = "HEADER_ACTIVE"
+        BUTTON = "BUTTON"
+        BUTTON_HOVERED = "BUTTON_HOVERED"
+        BUTTON_ACTIVE = "BUTTON_ACTIVE"
+        TAB = "TAB"
+        TAB_HOVERED = "TAB_HOVERED"
+        TAB_ACTIVE = "TAB_ACTIVE"
+        CHECK_MARK = "CHECK_MARK"
+        SLIDER_GRAB = "SLIDER_GRAB"
+        SLIDER_GRAB_ACTIVE = "SLIDER_GRAB_ACTIVE"
+
+    def __init__(self, *, clicked_buttons: set[str] | None = None, clicked_menus: set[str] | None = None) -> None:
+        self.style = _FakeStyle()
+        self.io = SimpleNamespace(config_flags=0)
+        self.texts: list[str] = []
+        self.clicked_buttons = clicked_buttons or set()
+        self.clicked_menus = clicked_menus or set()
+
+    def style_colors_dark(self) -> None:
+        return None
+
+    def get_style(self) -> _FakeStyle:
+        return self.style
+
+    def create_context(self) -> None:
+        return None
+
+    def destroy_context(self) -> None:
+        return None
+
+    def get_io(self) -> SimpleNamespace:
+        return self.io
+
+    def new_frame(self) -> None:
+        return None
+
+    def render(self) -> None:
+        return None
+
+    def get_draw_data(self) -> object:
+        return object()
+
+    def begin_main_menu_bar(self) -> bool:
+        return True
+
+    def end_main_menu_bar(self) -> None:
+        return None
+
+    def begin_menu(self, _label: str) -> bool:
+        return True
+
+    def end_menu(self) -> None:
+        return None
+
+    def menu_item(self, label: str, selected: bool = False) -> tuple[bool, bool]:
+        return (label in self.clicked_menus, selected)
+
+    def dock_space_over_viewport(self) -> None:
+        return None
+
+    def begin(self, _title: str) -> bool:
+        return True
+
+    def end(self) -> None:
+        return None
+
+    def text(self, msg: str) -> None:
+        self.texts.append(msg)
+
+    def text_colored(self, _rgba: tuple[float, float, float, float], msg: str) -> None:
+        self.texts.append(msg)
+
+    def separator(self) -> None:
+        return None
+
+    def same_line(self) -> None:
+        return None
+
+    def button(self, label: str) -> bool:
+        return label in self.clicked_buttons
+
+
+class _FakeGlfw:
+    CONTEXT_VERSION_MAJOR = 1
+    CONTEXT_VERSION_MINOR = 2
+    OPENGL_PROFILE = 3
+    OPENGL_CORE_PROFILE = 4
+    OPENGL_FORWARD_COMPAT = 5
+    TRUE = 1
+
+    def __init__(self, *, init_ok: bool = True, window_ok: bool = True) -> None:
+        self.init_ok = init_ok
+        self.window_ok = window_ok
+        self.terminated = False
+
+    def init(self) -> bool:
+        return self.init_ok
+
+    def window_hint(self, _k: int, _v: int) -> None:
+        return None
+
+    def create_window(self, _w: int, _h: int, _title: str, _m: Any, _s: Any) -> object | None:
+        return object() if self.window_ok else None
+
+    def make_context_current(self, _w: object) -> None:
+        return None
+
+    def swap_interval(self, _i: int) -> None:
+        return None
+
+    def get_window_content_scale(self, _w: object) -> tuple[float, float]:
+        return (1.5, 1.5)
+
+    def window_should_close(self, _w: object) -> bool:
+        return False
+
+    def set_window_should_close(self, _w: object, _val: bool) -> None:
+        return None
+
+    def poll_events(self) -> None:
+        return None
+
+    def get_framebuffer_size(self, _w: object) -> tuple[int, int]:
+        return (1280, 800)
+
+    def swap_buffers(self, _w: object) -> None:
+        return None
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+
+class _FakeGl:
+    GL_COLOR_BUFFER_BIT = 16384
+
+    def glViewport(self, _x: int, _y: int, _w: int, _h: int) -> None:
+        return None
+
+    def glClearColor(self, _r: float, _g: float, _b: float, _a: float) -> None:
+        return None
+
+    def glClear(self, _mask: int) -> None:
+        return None
+
+
+class _FakeRenderer:
+    def __init__(self, _window: object) -> None:
+        self.shutdown_called = False
+
+    def new_frame(self) -> None:
+        return None
+
+    def render(self, _draw_data: object) -> None:
+        return None
+
+    def shutdown(self) -> None:
+        self.shutdown_called = True
+
+
+def test_apply_dark_green_theme_and_gui_loop_headless() -> None:
+    fake_imgui = _FakeImgui()
+    apply_dark_green_theme(fake_imgui, scale=1.5)
+    assert fake_imgui.style.scaled == [1.5]
+    assert "BUTTON" in fake_imgui.style.colors
+
+    fake_glfw = _FakeGlfw()
+    rc = run_gui_loop(
+        workspace="/tmp/ws",
+        poll_interval=0.1,
+        glfw_mod=fake_glfw,
+        imgui_mod=fake_imgui,
+        gl_mod=_FakeGl(),
+        renderer_cls=_FakeRenderer,
+        max_frames=2,
+    )
+    assert rc == 0
+    assert fake_glfw.terminated is True
+
+
+def test_gui_loop_init_and_window_failures() -> None:
+    with pytest.raises(RuntimeError, match="Failed to initialize GLFW"):
+        run_gui_loop(glfw_mod=_FakeGlfw(init_ok=False), imgui_mod=_FakeImgui(), gl_mod=_FakeGl(), renderer_cls=_FakeRenderer)
+
+    bad_win_glfw = _FakeGlfw(window_ok=False)
+    with pytest.raises(RuntimeError, match="Failed to create GLFW window"):
+        run_gui_loop(glfw_mod=bad_win_glfw, imgui_mod=_FakeImgui(), gl_mod=_FakeGl(), renderer_cls=_FakeRenderer)
+    assert bad_win_glfw.terminated is True
+
+
+def test_dashboard_renders_ready_standby_offline_and_actions() -> None:
+    class _FakePoller:
+        def __init__(self, snap: BridgeHealthSnapshot) -> None:
+            self._snap = snap
+            self.polled = 0
+
+        def snapshot(self) -> BridgeHealthSnapshot:
+            return self._snap
+
+        def poll_once(self) -> BridgeHealthSnapshot:
+            self.polled += 1
+            return self._snap
+
+    class _FakeRunner:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, list[str]]] = []
+
+        def run_async(self, binary: str, args: list[str]) -> Future[CommandResult]:
+            self.calls.append((binary, args))
+            fut: Future[CommandResult] = Future()
+            fut.set_result(CommandResult(ok=True, exit_code=0, stdout_json={"ok": True}, stderr="", duration_ms=1.0))
+            return fut
+
+    runner: Any = _FakeRunner()
+    state = DashboardState()
+
+    # READY
+    im_ready = _FakeImgui(clicked_buttons={"Refresh Health", "Warmup Model"})
+    poller_ready: Any = _FakePoller(
+        BridgeHealthSnapshot(
+            live=True,
+            ready=True,
+            ready_reason="ok",
+            chain_head_info={"seq": "1"},
+            integrity_mode="chained",
+            tenant_metrics={"llama_mcp_tenant_active_requests:default": 1.0},
+        )
+    )
+    render_dashboard(im_ready, poller_ready, runner, state)
+    assert any("STATUS: READY" in t for t in im_ready.texts)
+    assert poller_ready.polled == 1
+    assert runner.calls[0][0] == "llama-mcp-bridge"
+
+    # Second render picks up completed future
+    render_dashboard(im_ready, poller_ready, runner, state)
+    assert state.last_result is not None and state.last_result.ok
+
+    # STANDBY
+    im_standby = _FakeImgui()
+    poller_standby: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=False, ready_reason="STANDBY"))
+    render_dashboard(im_standby, poller_standby, runner, state)
+    assert any("STATUS: STANDBY" in t for t in im_standby.texts)
+
+    # OFFLINE
+    im_offline = _FakeImgui()
+    poller_offline: Any = _FakePoller(BridgeHealthSnapshot(live=False, ready=False, ready_reason="unreachable", error="conn refused"))
+    render_dashboard(im_offline, poller_offline, runner, state)
+    assert any("STATUS: OFFLINE" in t for t in im_offline.texts)
+
+
+def test_app_main_passes_gui_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[dict[str, object]] = []
+    monkeypatch.setattr("llama_mcp_gui.ui_shell.launch_gui", lambda **kw: captured.append(kw) or 0)
+    rc = app.main(["--no-register-desktop", "--bridge-url", "http://127.0.0.1:9999", "--workspace", "/tmp/w", "--poll-interval", "5.0"])
+    assert rc == 0
+    assert captured == [{"bridge_url": "http://127.0.0.1:9999", "workspace": "/tmp/w", "poll_interval": 5.0}]
+
+
+def test_gui_loop_menu_actions_and_placeholder_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("llama_mcp_gui.ui_shell.install_desktop_entry", lambda: {"action": "install"})
+    monkeypatch.setattr("llama_mcp_gui.ui_shell.uninstall_desktop_entry", lambda: {"action": "uninstall"})
+
+    fake_imgui = _FakeImgui(clicked_menus={"Chat", "Refresh Now", "Stop Poller", "Quit"})
+    fake_glfw = _FakeGlfw()
+    rc = run_gui_loop(
+        poll_interval=0.05,
+        glfw_mod=fake_glfw,
+        imgui_mod=fake_imgui,
+        gl_mod=_FakeGl(),
+        renderer_cls=_FakeRenderer,
+        max_frames=1,
+    )
+    assert rc == 0
+    assert any("Chat view (coming in next phase)" in t for t in fake_imgui.texts)

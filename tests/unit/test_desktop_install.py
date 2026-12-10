@@ -138,14 +138,13 @@ def test_app_cli_install_and_uninstall_json(
 def test_app_cli_no_register_desktop(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr("llama_mcp_gui.ui_shell.launch_gui", lambda **_kw: 0)
 
     rc = app.main(["--no-register-desktop"])
     assert rc == 0
-    capsys.readouterr()
     marker = tmp_path / ".local" / "state" / "llama-mcp-gui" / "desktop_registered.json"
     assert not marker.exists()
 
@@ -260,8 +259,8 @@ def test_app_cli_install_uninstall_plain_and_auto_register(
     assert "Uninstalled desktop entry" in capsys.readouterr().out
 
     # Default invocation auto-registers once
+    monkeypatch.setattr("llama_mcp_gui.ui_shell.launch_gui", lambda **_kw: 0)
     assert app.main([]) == 0
-    capsys.readouterr()
     posix_marker = tmp_path / ".local" / "state" / "llama-mcp-gui" / "desktop_registered.json"
     win_marker = localappdata / "llama-mcp-gui" / "desktop_registered.json"
     assert posix_marker.is_file() or win_marker.is_file()

@@ -68,8 +68,12 @@ def test_app_check_schema_failure(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert "Error:" in captured.err
 
 
-def test_app_default_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
+def test_app_default_launches_gui(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "llama_mcp_gui.ui_shell.launch_gui",
+        lambda **kw: called.append(kw) or 0,
+    )
     rc = app.main(["--no-register-desktop"])
     assert rc == 0
-    captured = capsys.readouterr()
-    assert "llama-mcp-gui" in captured.out
+    assert called == [{"bridge_url": "http://127.0.0.1:8080", "workspace": None, "poll_interval": 2.0}]

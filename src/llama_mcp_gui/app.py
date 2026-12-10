@@ -60,6 +60,22 @@ def build_parser() -> argparse.ArgumentParser:
         dest="json_output",
         help="Emit machine-readable JSON output for desktop registration commands.",
     )
+    parser.add_argument(
+        "--bridge-url",
+        default="http://127.0.0.1:8080",
+        help="Base URL of the local llama-mcp-bridge HTTP server.",
+    )
+    parser.add_argument(
+        "--workspace",
+        default=None,
+        help="Optional workspace path displayed in the window title.",
+    )
+    parser.add_argument(
+        "--poll-interval",
+        type=float,
+        default=2.0,
+        help="HTTP health polling interval in seconds.",
+    )
     return parser
 
 
@@ -100,8 +116,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.no_register_desktop:
         ensure_desktop_registered()
 
-    parser.print_help()
-    return 0
+    from llama_mcp_gui.ui_shell import launch_gui
+
+    return launch_gui(
+        bridge_url=args.bridge_url,
+        workspace=args.workspace,
+        poll_interval=args.poll_interval,
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover
