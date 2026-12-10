@@ -189,13 +189,20 @@ def test_windows_env_fallback_and_target_variants(
     pythonw = fake_bin / "pythonw.exe"
     pythonw.write_text("", encoding="utf-8")
     install_desktop_entry(platform="win32", home=tmp_path, env={})
-    assert "pythonw.exe" in lnk.read_text(encoding="utf-8")
+    raw_pythonw = lnk.read_bytes()
+    assert b"pythonw.exe" in raw_pythonw or "pythonw.exe".encode("utf-16-le") in raw_pythonw
 
     pythonw.unlink()
     scripts_exe = fake_bin / "llama-mcp-gui.exe"
     scripts_exe.write_text("", encoding="utf-8")
     install_desktop_entry(platform="win32", home=tmp_path, env={})
-    assert "llama-mcp-gui.exe" in lnk.read_text(encoding="utf-8")
+    raw_exe = lnk.read_bytes()
+    assert b"llama-mcp-gui.exe" in raw_exe or "llama-mcp-gui.exe".encode("utf-16-le") in raw_exe
+
+    scripts_exe.unlink()
+    install_desktop_entry(platform="win32", home=tmp_path, env={})
+    raw_fallback = lnk.read_bytes()
+    assert b"pythonw.exe" in raw_fallback or "pythonw.exe".encode("utf-16-le") in raw_fallback
 
 
 def test_update_desktop_database_and_executable_fallback(
@@ -224,13 +231,26 @@ def test_update_desktop_database_and_executable_fallback(
     mac_res = uninstall_desktop_entry(platform="darwin", home=tmp_path)
     assert all("llama-mcp-gui.app" not in p for p in mac_res["removed"])
 
+    # Also test Windows uninstall when shortcut/icon do not exist
+    win_res = uninstall_desktop_entry(platform="win32", home=tmp_path, env={})
+    assert all("llama-mcp-gui.lnk" not in p for p in win_res["removed"])
+
+    # Test _resolve_executable when shutil.which("llama-mcp-gui") finds a binary
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/local/bin/llama-mcp-gui" if name == "llama-mcp-gui" else None)
+    linux_res = install_desktop_entry(platform="linux", home=tmp_path)
+    assert linux_res["action"] == "install"
+
 
 def test_app_cli_install_uninstall_plain_and_auto_register(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    appdata = tmp_path / "AppData" / "Roaming"
+    localappdata = tmp_path / "AppData" / "Local"
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setenv("LOCALAPPDATA", str(localappdata))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
     assert app.main(["--install-desktop"]) == 0
@@ -242,4 +262,6 @@ def test_app_cli_install_uninstall_plain_and_auto_register(
     # Default invocation auto-registers once
     assert app.main([]) == 0
     capsys.readouterr()
-    assert (tmp_path / ".local" / "state" / "llama-mcp-gui" / "desktop_registered.json").is_file()
+    posix_marker = tmp_path / ".local" / "state" / "llama-mcp-gui" / "desktop_registered.json"
+    win_marker = localappdata / "llama-mcp-gui" / "desktop_registered.json"
+    assert posix_marker.is_file() or win_marker.is_file()
