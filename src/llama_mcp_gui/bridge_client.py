@@ -68,7 +68,8 @@ class BridgeHealthSnapshot:
     live: bool
     ready: bool
     ready_reason: str
-    mode: str = "offline"  # "http", "stdio", "standby", "offline"
+    mode: str = "offline"  # "http", "service", "stdio", "standby", "offline"
+    pid: int | None = None
     chain_head_info: dict[str, str] = field(default_factory=dict)
     integrity_mode: str = ""
     tenant_metrics: dict[str, float] = field(default_factory=dict)
@@ -380,21 +381,32 @@ class BridgeHttpPoller:
                 updated_at=now,
             )
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            stdio_active = self._check_stdio_active()
-            snap = BridgeHealthSnapshot(
-                live=stdio_active,
-                ready=stdio_active,
-                ready_reason="stdio" if stdio_active else "unreachable",
-                mode="stdio" if stdio_active else "offline",
-                error=None if stdio_active else str(exc),
-                updated_at=now,
-            )
+            if self._check_service_active():
+                snap = BridgeHealthSnapshot(
+                    live=True,
+                    ready=True,
+                    ready_reason="service",
+                    mode="service",
+                    error=None,
+                    updated_at=now,
+                )
+            else:
+                pid = self._find_bridge_process_pid()
+                snap = BridgeHealthSnapshot(
+                    live=pid is not None,
+                    ready=pid is not None,
+                    ready_reason=f"stdio (pid {pid})" if pid is not None else "unreachable",
+                    mode="stdio" if pid is not None else "offline",
+                    pid=pid,
+                    error=None if pid is not None else str(exc),
+                    updated_at=now,
+                )
 
         with self._lock:
             self._snapshot = snap
         return snap
 
-    def _check_stdio_active(self) -> bool:
+    def _check_service_active(self) -> bool:
         try:
             exe = resolve_bridge_binary("llama-mcp-bridge", validate_schema=False)
             proc = subprocess.run(
@@ -407,3 +419,30 @@ class BridgeHttpPoller:
             return proc.returncode == 0 and "running" in proc.stdout.lower()
         except (FileNotFoundError, OSError, subprocess.SubprocessError):
             return False
+
+    def _find_bridge_process_pid(self) -> int | None:
+        if sys.platform.startswith("win"):  # pragma: no cover
+            return None
+        pgrep = shutil.which("pgrep")
+        if not pgrep:
+            return None
+        try:
+            proc = subprocess.run(
+                [pgrep, "-f", "llama-mcp-bridge"],
+                capture_output=True,
+                text=True,
+                timeout=1.0,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        my_pid = os.getpid()
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if line.isdigit():
+                pid = int(line)
+                if pid != my_pid:
+                    return pid
+        return None

@@ -50,12 +50,23 @@ class AccentShades:
     text_on_accent: RgbaTuple
 
 
+@dataclass(frozen=True)
+class LoadedFontSet:
+    """Loaded ImGui font handles and their source TTF/OTF paths."""
+
+    sans_font: Any = None
+    mono_font: Any = None
+    sans_path: Path | None = None
+    mono_path: Path | None = None
+
+
 @dataclass
 class UiPreferences:
     """Persisted UI appearance and accent preferences."""
 
     accent_name: str = DEFAULT_ACCENT_NAME
     accent_rgb: RgbTuple = DEFAULT_ACCENT_RGB
+    font_choice: str = "sans"  # "sans" or "mono"
 
 
 def parse_hex_color(value: str) -> RgbTuple:
@@ -132,7 +143,10 @@ def load_ui_preferences(
         rgb: RgbTuple = (float(raw_rgb[0]), float(raw_rgb[1]), float(raw_rgb[2]))
     else:
         rgb = CURATED_ACCENTS.get(name, DEFAULT_ACCENT_RGB)
-    return UiPreferences(accent_name=name, accent_rgb=rgb)
+    font_choice = str(data.get("font_choice") or "sans")
+    if font_choice not in {"sans", "mono"}:
+        font_choice = "sans"
+    return UiPreferences(accent_name=name, accent_rgb=rgb, font_choice=font_choice)
 
 
 def save_ui_preferences(
@@ -148,6 +162,7 @@ def save_ui_preferences(
     payload = {
         "accent_name": prefs.accent_name,
         "accent_rgb": [round(prefs.accent_rgb[0], 4), round(prefs.accent_rgb[1], 4), round(prefs.accent_rgb[2], 4)],
+        "font_choice": prefs.font_choice,
     }
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path

@@ -15,6 +15,7 @@ from llama_mcp_gui.bridge_client import (
 )
 from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
 from llama_mcp_gui.theme import (
+    LoadedFontSet,
     apply_modern_theme,
     discover_fonts,
     load_ui_preferences,
@@ -28,24 +29,36 @@ from llama_mcp_gui.views.settings_view import SettingsViewState, render_settings
 NAV_VIEWS = ("Chat", "Models", "Dashboard", "Enterprise", "Settings")
 
 
-def apply_fonts(imgui: Any, fonts: dict[str, Any], *, scale: float = 1.0) -> dict[str, Any]:
+def _load_single_font(font_atlas: Any, path: Any, px: float) -> Any:
+    if path is None:
+        return None
+    if hasattr(font_atlas, "add_font_from_memory_ttf"):
+        return font_atlas.add_font_from_memory_ttf(path.read_bytes(), px)
+    if hasattr(font_atlas, "add_font_from_file_ttf"):
+        return font_atlas.add_font_from_file_ttf(str(path), px)
+    return None
+
+
+def apply_fonts(imgui: Any, fonts: dict[str, Any], *, scale: float = 1.0) -> LoadedFontSet:
     """Load UI sans and JetBrains Mono fonts into ``io.fonts`` before ``GlfwRenderer`` init."""
-    loaded: dict[str, Any] = {"ui": None, "mono": None}
     io = imgui.get_io()
     font_atlas = getattr(io, "fonts", None)
-    if font_atlas is None or not hasattr(font_atlas, "add_font_from_file_ttf"):
-        return loaded
+    if font_atlas is None:
+        return LoadedFontSet()
     px = float(round(15.0 * max(1.0, scale)))
-    ui_font = fonts.get("ui")
-    if ui_font is not None:
-        loaded["ui"] = font_atlas.add_font_from_file_ttf(str(ui_font), px)
-    mono_font = fonts.get("mono")
-    if mono_font is not None:
-        loaded["mono"] = font_atlas.add_font_from_file_ttf(str(mono_font), px)
-    default_font = loaded["ui"] or loaded["mono"]
+    ui_path = fonts.get("ui")
+    mono_path = fonts.get("mono")
+    sans_font = _load_single_font(font_atlas, ui_path, px)
+    mono_font = _load_single_font(font_atlas, mono_path, px)
+    default_font = sans_font or mono_font
     if default_font is not None and hasattr(io, "font_default"):
         io.font_default = default_font
-    return loaded
+    return LoadedFontSet(
+        sans_font=sans_font,
+        mono_font=mono_font,
+        sans_path=ui_path,
+        mono_path=mono_path,
+    )
 
 
 def _format_cli_log(runner: BridgeCommandRunner) -> str:
@@ -76,7 +89,7 @@ def _render_cli_drawer(imgui: Any, runner: BridgeCommandRunner, mono_font: Any =
         imgui.separator()
 
         if mono_font is not None and hasattr(imgui, "push_font"):
-            imgui.push_font(mono_font)
+            imgui.push_font(mono_font, 0.0)
         ro_flag = getattr(getattr(imgui, "InputTextFlags", None), "READ_ONLY", 0)
         imgui.input_text_multiline("##cli_terminal_output", log_text, size=(-1.0, -1.0), flags=ro_flag)
         if mono_font is not None and hasattr(imgui, "pop_font"):
@@ -205,6 +218,14 @@ def run_gui_loop(
                 imgui.set_next_window_size((float(win_w), float(win_h)))
 
             snap = poller.snapshot()
+            active_font = (
+                loaded_fonts.mono_font
+                if prefs.font_choice == "mono" and loaded_fonts.mono_font is not None
+                else loaded_fonts.sans_font
+            )
+            pushed_font = active_font is not None and hasattr(imgui, "push_font")
+            if pushed_font:
+                imgui.push_font(active_font, 0.0)
 
             if imgui.begin("##llama_mcp_host", flags=host_flags):
                 footer_h = 256.0 if cli_drawer_open else 34.0
@@ -217,9 +238,13 @@ def run_gui_loop(
                         else ((0.92, 0.72, 0.18, 1.0) if snap.live else (0.90, 0.28, 0.28, 1.0))
                     )
                     status_label = (
-                        "ONLINE (STDIO)"
-                        if snap.mode == "stdio"
-                        else ("ONLINE (HTTP)" if (snap.live and snap.ready) else ("STANDBY" if snap.live else "OFFLINE"))
+                        f"ONLINE (STDIO pid={snap.pid})"
+                        if snap.mode == "stdio" and snap.pid is not None
+                        else (
+                            "ONLINE (SERVICE)"
+                            if snap.mode == "service"
+                            else ("ONLINE (HTTP)" if (snap.live and snap.ready) else ("STANDBY" if snap.live else "OFFLINE"))
+                        )
                     )
                     imgui.text_colored(dot_color, f"● {status_label}")
                     imgui.separator()
@@ -262,7 +287,7 @@ def run_gui_loop(
                 imgui.end_child()
 
                 if cli_drawer_open:
-                    _render_cli_drawer(imgui, runner, mono_font=loaded_fonts.get("mono"))
+                    _render_cli_drawer(imgui, runner, mono_font=loaded_fonts.mono_font)
 
                 # 3. Slim Bottom Status Bar
                 imgui.separator()
@@ -272,6 +297,9 @@ def run_gui_loop(
                 if imgui.button(f">_ Terminal ({cmd_count} commands) [Ctrl+`]"):
                     cli_drawer_open = not cli_drawer_open
             imgui.end()
+
+            if pushed_font and hasattr(imgui, "pop_font"):
+                imgui.pop_font()
 
             imgui.render()
             fb_w, fb_h = glfw.get_framebuffer_size(window)

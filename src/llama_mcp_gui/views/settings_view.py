@@ -89,10 +89,15 @@ def render_settings_view(
         if state.fonts is not None:
             mono = state.fonts.get("mono")
             ui_font = state.fonts.get("ui")
-            imgui_mod.text(
-                f"Fonts: UI={ui_font.name if ui_font else 'ImGui Default'}, "
-                f"Mono={mono.name if mono else 'ImGui Default'}"
-            )
+            imgui_mod.text(f"UI Font: {ui_font or 'ImGui Default'}")
+            imgui_mod.text(f"Mono Font: {mono or 'ImGui Default'}")
+            if imgui_mod.button("Use System Sans"):
+                state.prefs.font_choice = "sans"
+                save_ui_preferences(state.prefs)
+            imgui_mod.same_line()
+            if imgui_mod.button("Use JetBrains Mono"):
+                state.prefs.font_choice = "mono"
+                save_ui_preferences(state.prefs)
     imgui_mod.end_child()
 
     # Card 2: Bridge & Desktop Integration

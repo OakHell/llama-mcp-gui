@@ -134,7 +134,7 @@ class _FakeImgui:
     def set_clipboard_text(self, _text: str) -> None:
         return None
 
-    def push_font(self, _font: object) -> None:
+    def push_font(self, _font: object, _size: float = 0.0) -> None:
         return None
 
     def pop_font(self) -> None:

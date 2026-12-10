@@ -60,13 +60,20 @@ def render_config_view(
             f"READ-ONLY LOCK: Enterprise integrity_mode={snap.integrity_mode} is active.",
         )
 
-    ini_path = str(resolve_bridge_workspace() / "bridge.ini")
+    ws = resolve_bridge_workspace()
+    bridge_ini = ws / "bridge.ini"
+    models_ini = ws / "models.ini"
+    imgui_mod.text(
+        f"Workspace: {ws}  "
+        f"[bridge.ini: {'OK' if bridge_ini.is_file() else 'missing'}, "
+        f"models.ini: {'OK' if models_ini.is_file() else 'missing'}]"
+    )
     if imgui_mod.button("Reload Config"):
-        _run_config_cmd(state, runner, "Reload Config", ["--log-format", "json", "check", ini_path])
+        _run_config_cmd(state, runner, "Reload Config", ["--log-format", "json", "check", str(bridge_ini)])
 
     imgui_mod.same_line()
     if imgui_mod.button("Validate Config"):
-        _run_config_cmd(state, runner, "Validate Config", ["--log-format", "json", "check", ini_path])
+        _run_config_cmd(state, runner, "Validate Config", ["--log-format", "json", "check", str(models_ini)])
 
     imgui_mod.separator()
     if state.pending_future is not None:
