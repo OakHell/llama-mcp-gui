@@ -50,27 +50,3 @@ jobs:
           files: dist/*
           generate_release_notes: true
           make_latest: true
-
-      - name: Upload dist artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: |
-            dist/*.whl
-            dist/*.tar.gz
-
-  publish-pypi:
-    runs-on: ubuntu-latest
-    needs: release
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - name: Download dist artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: dist
-          path: dist/
-
-      - name: Publish to PyPI via Trusted Publishing (with PEP 740 attestations)
-        uses: pypa/gh-action-pypi-publish@release/v1

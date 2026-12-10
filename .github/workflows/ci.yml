@@ -59,6 +59,8 @@ jobs:
 
   freebsd:
     runs-on: ubuntu-latest
+    env:
+      PYGLFW_LIBRARY: /usr/local/lib/libglfw.so
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -71,7 +73,7 @@ jobs:
           # Note: cache-after-prepare keys on the VM image and prepare script text rather than pyproject.toml;
           # clear the FreeBSD Actions cache (or bump a comment here) when adding new dependencies.
           prepare: |
-            pkg install -y python312 uv rust \
+            pkg install -y python312 uv rust glfw cmake ninja \
               py312-pydantic2 py312-pydantic-core py312-cryptography \
               py312-rpds-py py312-pyyaml py312-cffi py312-pytest py312-pytest-cov \
               py312-requests py312-rich py312-pathspec py312-anyio \
