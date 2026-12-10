@@ -171,7 +171,9 @@ def test_parse_prometheus_text_and_http_poller() -> None:
         server.shutdown()
         server.server_close()
 
-    # Connection error after server closed
+    # Connection error after server closed (with service/process fallbacks mocked off)
+    poller._check_service_status = lambda: None  # type: ignore[method-assign]
+    poller._find_bridge_process_pid = lambda: None  # type: ignore[method-assign]
     snap_err = poller.poll_once()
     assert snap_err.live is False
     assert snap_err.ready is False
@@ -247,3 +249,39 @@ def test_resolve_bridge_workspace_and_discover_url(tmp_path: Path) -> None:
     assert discover_bridge_url(ws) == "http://127.0.0.1:8080"
     (ws / "bridge.ini").write_text("[bridge]\nmetrics_port = 9191\n", encoding="utf-8")
     assert discover_bridge_url(ws) == "http://127.0.0.1:9191"
+
+
+def test_http_poller_service_and_stdio_process_detection(monkeypatch: pytest.MonkeyPatch) -> None:
+    poller = BridgeHttpPoller("http://127.0.0.1:1", timeout=0.2)
+    monkeypatch.setattr("llama_mcp_gui.bridge_client.resolve_bridge_binary", lambda *_a, **_kw: "/bin/true")
+
+    # STANDBY (AUTO-SPAWN)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], 0, stdout="State: STANDBY\n", stderr=""),
+    )
+    snap_standby = poller.poll_once()
+    assert snap_standby.mode == "standby"
+    assert snap_standby.ready_reason == "STANDBY (AUTO-SPAWN)"
+
+    # ONLINE (SERVICE)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], 0, stdout="State: RUNNING\n", stderr=""),
+    )
+    snap_svc = poller.poll_once()
+    assert snap_svc.mode == "service"
+
+    # ONLINE (STDIO pid=...)
+    def _fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        if "pgrep" in cmd[0]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="999999\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pgrep" if name == "pgrep" else None)
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    snap_stdio = poller.poll_once()
+    assert snap_stdio.mode == "stdio"
+    assert snap_stdio.pid == 999999

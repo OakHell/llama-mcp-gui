@@ -15,6 +15,7 @@ from llama_mcp_gui.bridge_client import (
 )
 from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
 from llama_mcp_gui.theme import (
+    FONT_SIZE_PRESETS,
     LoadedFontSet,
     apply_modern_theme,
     discover_fonts,
@@ -90,7 +91,12 @@ def _format_cli_log(runner: BridgeCommandRunner) -> str:
     return "\n".join(lines)
 
 
-def _render_cli_drawer(imgui: Any, runner: BridgeCommandRunner, mono_font: Any = None) -> None:
+def _render_cli_drawer(
+    imgui: Any,
+    runner: BridgeCommandRunner,
+    mono_font: Any = None,
+    font_size: float = 0.0,
+) -> None:
     if imgui.begin_child("cli_terminal_drawer", size=(0.0, 220.0), child_flags=imgui.ChildFlags.BORDERS):
         log_text = _format_cli_log(runner)
         imgui.text("CLI Terminal Drawer (llama-mcp-* command log)")
@@ -103,7 +109,7 @@ def _render_cli_drawer(imgui: Any, runner: BridgeCommandRunner, mono_font: Any =
         imgui.separator()
 
         if mono_font is not None and hasattr(imgui, "push_font"):
-            imgui.push_font(mono_font, 0.0)
+            imgui.push_font(mono_font, font_size)
         ro_flag = getattr(getattr(imgui, "InputTextFlags", None), "READ_ONLY", 0)
         imgui.input_text_multiline("##cli_terminal_output", log_text, size=(-1.0, -1.0), flags=ro_flag)
         if mono_font is not None and hasattr(imgui, "pop_font"):
@@ -238,6 +244,8 @@ def run_gui_loop(
                 imgui.set_next_window_size((float(win_w), float(win_h)))
 
             snap = poller.snapshot()
+            base_px = FONT_SIZE_PRESETS.get(prefs.font_size_preset, prefs.font_size)
+            scaled_size = float(round(base_px * max(1.0, float(scale_x))))
             active_font = (
                 loaded_fonts.mono_font
                 if prefs.font_choice == "mono" and loaded_fonts.mono_font is not None
@@ -245,7 +253,7 @@ def run_gui_loop(
             )
             pushed_font = active_font is not None and hasattr(imgui, "push_font")
             if pushed_font:
-                imgui.push_font(active_font, 0.0)
+                imgui.push_font(active_font, scaled_size)
 
             if imgui.begin("##llama_mcp_host", flags=host_flags):
                 footer_h = 256.0 if cli_drawer_open else 34.0
@@ -263,7 +271,11 @@ def run_gui_loop(
                         else (
                             "ONLINE (SERVICE)"
                             if snap.mode == "service"
-                            else ("ONLINE (HTTP)" if (snap.live and snap.ready) else ("STANDBY" if snap.live else "OFFLINE"))
+                            else (
+                                "STANDBY (AUTO-SPAWN)"
+                                if snap.mode == "standby"
+                                else ("ONLINE (HTTP)" if (snap.live and snap.ready) else "OFFLINE")
+                            )
                         )
                     )
                     imgui.text_colored(dot_color, f"[{status_label}]")
@@ -307,7 +319,7 @@ def run_gui_loop(
                 imgui.end_child()
 
                 if cli_drawer_open:
-                    _render_cli_drawer(imgui, runner, mono_font=loaded_fonts.mono_font)
+                    _render_cli_drawer(imgui, runner, mono_font=loaded_fonts.mono_font, font_size=scaled_size)
 
                 # 3. Slim Bottom Status Bar
                 imgui.separator()

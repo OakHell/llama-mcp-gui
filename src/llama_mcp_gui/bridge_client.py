@@ -381,12 +381,13 @@ class BridgeHttpPoller:
                 updated_at=now,
             )
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            if self._check_service_active():
+            svc_state = self._check_service_status()
+            if svc_state is not None:
                 snap = BridgeHealthSnapshot(
                     live=True,
                     ready=True,
-                    ready_reason="service",
-                    mode="service",
+                    ready_reason="STANDBY (AUTO-SPAWN)" if svc_state == "standby" else "service",
+                    mode=svc_state,
                     error=None,
                     updated_at=now,
                 )
@@ -406,7 +407,7 @@ class BridgeHttpPoller:
             self._snapshot = snap
         return snap
 
-    def _check_service_active(self) -> bool:
+    def _check_service_status(self) -> str | None:
         try:
             exe = resolve_bridge_binary("llama-mcp-bridge", validate_schema=False)
             proc = subprocess.run(
@@ -416,9 +417,16 @@ class BridgeHttpPoller:
                 timeout=1.5,
                 check=False,
             )
-            return proc.returncode == 0 and "running" in proc.stdout.lower()
+            if proc.returncode != 0:
+                return None
+            out = proc.stdout.lower()
+            if "standby" in out:
+                return "standby"
+            if "running" in out or "online" in out:
+                return "service"
+            return None
         except (FileNotFoundError, OSError, subprocess.SubprocessError):
-            return False
+            return None
 
     def _find_bridge_process_pid(self) -> int | None:
         if sys.platform.startswith("win"):  # pragma: no cover

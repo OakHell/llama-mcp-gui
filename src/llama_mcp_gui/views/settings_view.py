@@ -10,6 +10,7 @@ from llama_mcp_gui.bridge_client import BridgeCommandRunner, BridgeHttpPoller
 from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
 from llama_mcp_gui.theme import (
     CURATED_ACCENTS,
+    FONT_SIZE_PRESETS,
     RgbTuple,
     UiPreferences,
     apply_modern_theme,
@@ -53,8 +54,9 @@ def render_settings_view(
     imgui_mod.text("Settings")
     imgui_mod.separator()
 
+    card_flags = imgui_mod.ChildFlags.BORDERS | getattr(imgui_mod.ChildFlags, "AUTO_RESIZE_Y", 0)
     # Card 1: Appearance & Accent
-    if imgui_mod.begin_child("settings_appearance", size=(0.0, 150.0), child_flags=imgui_mod.ChildFlags.BORDERS):
+    if imgui_mod.begin_child("settings_appearance", size=(0.0, 0.0), child_flags=card_flags):
         imgui_mod.text("Appearance & Accent")
         imgui_mod.separator()
 
@@ -105,20 +107,18 @@ def render_settings_view(
             if imgui_mod.button("Use JetBrains Mono"):
                 state.prefs.font_choice = "mono"
                 save_ui_preferences(state.prefs)
-            imgui_mod.same_line()
-            imgui_mod.text(f"Font Size: {state.prefs.font_size:.0f}px")
-            imgui_mod.same_line()
-            if imgui_mod.button("-") and state.prefs.font_size > 14.0:
-                state.prefs.font_size = max(14.0, state.prefs.font_size - 1.0)
-                save_ui_preferences(state.prefs)
-            imgui_mod.same_line()
-            if imgui_mod.button("+") and state.prefs.font_size < 24.0:
-                state.prefs.font_size = min(24.0, state.prefs.font_size + 1.0)
-                save_ui_preferences(state.prefs)
+            imgui_mod.text("Font Size:")
+            for preset_name in FONT_SIZE_PRESETS:
+                imgui_mod.same_line()
+                btn_label = f"*{preset_name}*" if state.prefs.font_size_preset == preset_name else preset_name
+                if imgui_mod.button(btn_label):
+                    state.prefs.font_size_preset = preset_name
+                    state.prefs.font_size = FONT_SIZE_PRESETS[preset_name]
+                    save_ui_preferences(state.prefs)
     imgui_mod.end_child()
 
     # Card 2: Bridge & Desktop Integration
-    if imgui_mod.begin_child("settings_bridge", size=(0.0, 115.0), child_flags=imgui_mod.ChildFlags.BORDERS):
+    if imgui_mod.begin_child("settings_bridge", size=(0.0, 0.0), child_flags=card_flags):
         imgui_mod.text("Bridge & Desktop Integration")
         imgui_mod.separator()
         imgui_mod.text(f"Bridge URL: {bridge_url}   |   Poll: {poll_interval:.1f}s")
