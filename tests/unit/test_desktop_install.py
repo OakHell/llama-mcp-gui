@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import plistlib
+import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -66,7 +69,8 @@ def test_macos_install_and_uninstall(tmp_path: Path) -> None:
 
     assert exec_file.is_file()
     mode = exec_file.stat().st_mode
-    assert mode & stat.S_IXUSR
+    if os.name != "nt":
+        assert mode & stat.S_IXUSR
     assert "/opt/bin/llama-mcp-gui" in exec_file.read_text(encoding="utf-8")
     assert icon_file.is_file()
     assert icon_file.read_bytes().startswith(b"icns")
@@ -144,3 +148,98 @@ def test_app_cli_no_register_desktop(
     capsys.readouterr()
     marker = tmp_path / ".local" / "state" / "llama-mcp-gui" / "desktop_registered.json"
     assert not marker.exists()
+
+
+def test_windows_env_fallback_and_target_variants(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Omitted APPDATA / LOCALAPPDATA falls back to home / AppData / ...
+    res = install_desktop_entry(platform="win32", home=tmp_path, env={})
+    assert res["platform"] == "win32"
+    lnk = tmp_path / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "llama-mcp-gui.lnk"
+    ico = tmp_path / "AppData" / "Local" / "llama-mcp-gui" / "llama-mcp-gui.ico"
+    assert lnk.is_file()
+    assert ico.is_file()
+
+    # Non-empty icon parent directory is preserved on uninstall
+    extra = ico.parent / "keep.txt"
+    extra.write_text("keep", encoding="utf-8")
+    uninstall_desktop_entry(platform="win32", home=tmp_path, env={})
+    assert not lnk.exists()
+    assert not ico.exists()
+    assert ico.parent.is_dir()
+
+    # Explicit executable on Windows
+    res_exec = install_desktop_entry(
+        platform="win32",
+        home=tmp_path,
+        env={},
+        executable="C:\\Program Files\\llama-mcp-gui.exe",
+    )
+    assert res_exec["action"] == "install"
+
+    # pythonw.exe / llama-mcp-gui.exe sibling detection
+    fake_bin = tmp_path / "venv"
+    fake_bin.mkdir()
+    fake_python = fake_bin / "python.exe"
+    fake_python.write_text("", encoding="utf-8")
+    monkeypatch.setattr("llama_mcp_gui.desktop_install.sys.executable", str(fake_python))
+
+    pythonw = fake_bin / "pythonw.exe"
+    pythonw.write_text("", encoding="utf-8")
+    install_desktop_entry(platform="win32", home=tmp_path, env={})
+    assert "pythonw.exe" in lnk.read_text(encoding="utf-8")
+
+    pythonw.unlink()
+    scripts_exe = fake_bin / "llama-mcp-gui.exe"
+    scripts_exe.write_text("", encoding="utf-8")
+    install_desktop_entry(platform="win32", home=tmp_path, env={})
+    assert "llama-mcp-gui.exe" in lnk.read_text(encoding="utf-8")
+
+
+def test_update_desktop_database_and_executable_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_which(name: str) -> str | None:
+        if name == "update-desktop-database":
+            return "/usr/bin/update-desktop-database"
+        return None
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> None:
+        calls.append(cmd)
+        raise OSError("simulated failure")
+
+    monkeypatch.setattr(shutil, "which", fake_which)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    res = install_desktop_entry(platform="linux", home=tmp_path)
+    assert res["action"] == "install"
+    assert calls and calls[0][0] == "/usr/bin/update-desktop-database"
+
+    # Also test macOS uninstall when bundle does not exist
+    mac_res = uninstall_desktop_entry(platform="darwin", home=tmp_path)
+    assert all("llama-mcp-gui.app" not in p for p in mac_res["removed"])
+
+
+def test_app_cli_install_uninstall_plain_and_auto_register(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+
+    assert app.main(["--install-desktop"]) == 0
+    assert "Installed desktop entry" in capsys.readouterr().out
+
+    assert app.main(["--uninstall-desktop"]) == 0
+    assert "Uninstalled desktop entry" in capsys.readouterr().out
+
+    # Default invocation auto-registers once
+    assert app.main([]) == 0
+    capsys.readouterr()
+    assert (tmp_path / ".local" / "state" / "llama-mcp-gui" / "desktop_registered.json").is_file()
