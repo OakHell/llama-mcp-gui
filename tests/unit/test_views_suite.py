@@ -302,14 +302,30 @@ def test_settings_view_accent_hex_and_desktop_buttons(
     monkeypatch.setattr("llama_mcp_gui.views.settings_view.uninstall_desktop_entry", lambda: {"platform": "linux"})
 
     class _SettingsImgui(_StubImgui):
+        class StyleVar:
+            FRAME_BORDER_SIZE = "FRAME_BORDER_SIZE"
+
         class Col:
             WINDOW_BG = "WINDOW_BG"
             BUTTON = "BUTTON"
             TAB_ACTIVE = "TAB_ACTIVE"
+            BORDER = "BORDER"
 
         def __init__(self, **kw: Any) -> None:
             super().__init__(**kw)
             self._style = type("S", (), {"colors": {}, "window_rounding": 0.0})()
+
+        def push_style_var(self, _var: object, _val: float) -> None:
+            return None
+
+        def pop_style_var(self, _count: int = 1) -> None:
+            return None
+
+        def push_style_color(self, _col: object, _rgba: tuple[float, float, float, float]) -> None:
+            return None
+
+        def pop_style_color(self, _count: int = 1) -> None:
+            return None
 
         def style_colors_dark(self) -> None:
             return None

@@ -99,6 +99,28 @@ def format_hex_color(rgb: RgbTuple) -> str:
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
+def derive_surface_palette(accent_rgb: RgbTuple) -> dict[str, RgbaTuple]:
+    """Derive muted dark canvas, card, input, and border colors tinted by ``accent_rgb``."""
+    ar, ag, ab = (max(0.0, min(1.0, c)) for c in accent_rgb)
+
+    def _blend(base: RgbTuple, amount: float, alpha: float = 1.0) -> RgbaTuple:
+        return (
+            round(base[0] * (1.0 - amount) + ar * amount, 4),
+            round(base[1] * (1.0 - amount) + ag * amount, 4),
+            round(base[2] * (1.0 - amount) + ab * amount, 4),
+            alpha,
+        )
+
+    return {
+        "canvas": _blend((0.075, 0.078, 0.082), 0.06),
+        "surface": _blend((0.095, 0.100, 0.108), 0.09),
+        "input": _blend((0.125, 0.132, 0.142), 0.13),
+        "input_hover": _blend((0.155, 0.165, 0.178), 0.15),
+        "input_active": _blend((0.185, 0.195, 0.210), 0.18),
+        "border": _blend((0.200, 0.210, 0.230), 0.22, alpha=0.75),
+    }
+
+
 def derive_accent_shades(rgb: RgbTuple) -> AccentShades:
     """Derive hover, active, subtle, and contrast-aware text colors from an RGB accent."""
     r, g, b = (max(0.0, min(1.0, c)) for c in rgb)
@@ -314,16 +336,17 @@ def apply_modern_theme(
         style.scale_all_sizes(scale)
 
     shades = derive_accent_shades(accent_rgb)
+    surfaces = derive_surface_palette(accent_rgb)
     colors = style.colors
     col_enum = imgui_mod.Col
     for attr, rgba in (
-        ("WINDOW_BG", CANVAS_BG),
-        ("CHILD_BG", SURFACE_BG),
-        ("POPUP_BG", SURFACE_BG),
-        ("FRAME_BG", INPUT_BG),
-        ("FRAME_BG_HOVERED", (0.16, 0.18, 0.22, 1.0)),
-        ("FRAME_BG_ACTIVE", (0.19, 0.22, 0.27, 1.0)),
-        ("BORDER", BORDER_COL),
+        ("WINDOW_BG", surfaces["canvas"]),
+        ("CHILD_BG", surfaces["surface"]),
+        ("POPUP_BG", surfaces["surface"]),
+        ("FRAME_BG", surfaces["input"]),
+        ("FRAME_BG_HOVERED", surfaces["input_hover"]),
+        ("FRAME_BG_ACTIVE", surfaces["input_active"]),
+        ("BORDER", surfaces["border"]),
         ("TEXT", TEXT_PRIMARY),
         ("TEXT_DISABLED", TEXT_MUTED),
         ("HEADER", shades.subtle),

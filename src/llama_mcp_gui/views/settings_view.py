@@ -40,6 +40,26 @@ class SettingsViewState:
             self.config_state = ConfigViewState()
 
 
+def _active_button(imgui_mod: Any, label: str, active: bool, accent_rgb: RgbTuple) -> bool:
+    """Render a button with an elevated border/fill when ``active`` (no asterisk markers)."""
+    has_style = (
+        active
+        and hasattr(imgui_mod, "push_style_var")
+        and hasattr(imgui_mod, "push_style_color")
+        and hasattr(imgui_mod, "StyleVar")
+        and hasattr(imgui_mod, "Col")
+    )
+    if has_style:
+        imgui_mod.push_style_var(imgui_mod.StyleVar.FRAME_BORDER_SIZE, 2.0)
+        imgui_mod.push_style_color(imgui_mod.Col.BORDER, (*accent_rgb, 1.0))
+        imgui_mod.push_style_color(imgui_mod.Col.BUTTON, (*accent_rgb, 0.30))
+    clicked = bool(imgui_mod.button(label))
+    if has_style:
+        imgui_mod.pop_style_color(2)
+        imgui_mod.pop_style_var(1)
+    return clicked
+
+
 def render_settings_view(
     imgui_mod: Any,
     poller: BridgeHttpPoller,
@@ -55,17 +75,16 @@ def render_settings_view(
     imgui_mod.separator()
 
     card_flags = imgui_mod.ChildFlags.BORDERS | getattr(imgui_mod.ChildFlags, "AUTO_RESIZE_Y", 0)
-    # Card 1: Appearance & Accent
+    # Card 1: Appearance & Colour Theme
     if imgui_mod.begin_child("settings_appearance", size=(0.0, 0.0), child_flags=card_flags):
-        imgui_mod.text("Appearance & Accent")
+        imgui_mod.text("Appearance & Colour Theme")
         imgui_mod.separator()
 
         state.preview_accent_rgb = None
         for idx, (name, rgb) in enumerate(CURATED_ACCENTS.items()):
             if idx > 0:
                 imgui_mod.same_line()
-            label = f"*{name}*" if state.prefs.accent_name == name else name
-            if imgui_mod.button(label):
+            if _active_button(imgui_mod, name, state.prefs.accent_name == name, state.prefs.accent_rgb):
                 state.prefs.accent_name = name
                 state.prefs.accent_rgb = rgb
                 state.hex_input = format_hex_color(rgb)
@@ -100,18 +119,22 @@ def render_settings_view(
             ui_font = state.fonts.get("ui")
             imgui_mod.text(f"UI Font: {ui_font or 'ImGui Default'}")
             imgui_mod.text(f"Mono Font: {mono or 'ImGui Default'}")
-            if imgui_mod.button("Use System Sans"):
+            if _active_button(imgui_mod, "System Sans", state.prefs.font_choice == "sans", effective_rgb):
                 state.prefs.font_choice = "sans"
                 save_ui_preferences(state.prefs)
             imgui_mod.same_line()
-            if imgui_mod.button("Use JetBrains Mono"):
+            if _active_button(imgui_mod, "JetBrains Mono", state.prefs.font_choice == "mono", effective_rgb):
                 state.prefs.font_choice = "mono"
                 save_ui_preferences(state.prefs)
             imgui_mod.text("Font Size:")
             for preset_name in FONT_SIZE_PRESETS:
                 imgui_mod.same_line()
-                btn_label = f"*{preset_name}*" if state.prefs.font_size_preset == preset_name else preset_name
-                if imgui_mod.button(btn_label):
+                if _active_button(
+                    imgui_mod,
+                    preset_name,
+                    state.prefs.font_size_preset == preset_name,
+                    effective_rgb,
+                ):
                     state.prefs.font_size_preset = preset_name
                     state.prefs.font_size = FONT_SIZE_PRESETS[preset_name]
                     save_ui_preferences(state.prefs)

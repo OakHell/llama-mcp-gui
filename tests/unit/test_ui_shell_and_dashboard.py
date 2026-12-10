@@ -390,7 +390,7 @@ def test_gui_loop_cli_drawer_toggle_and_settings(monkeypatch: pytest.MonkeyPatch
         max_frames=1,
     )
     assert rc == 0
-    assert any("Appearance & Accent" in t for t in fake_imgui.texts)
+    assert any("Appearance & Colour Theme" in t for t in fake_imgui.texts)
 
 
 def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:

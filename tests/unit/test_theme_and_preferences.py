@@ -110,3 +110,12 @@ def test_apply_modern_theme_sets_rounding_and_colors() -> None:
     shades = apply_modern_theme(imgui_stub, accent_rgb=DEFAULT_ACCENT_RGB, scale=1.5)
     assert style.window_rounding == 10.0
     assert style.colors["TAB_ACTIVE"] == shades.base
+
+
+def test_surface_palette_tints_with_colour_theme() -> None:
+    from llama_mcp_gui.theme import derive_surface_palette
+
+    silver_surf = derive_surface_palette(DEFAULT_ACCENT_RGB)
+    green_surf = derive_surface_palette(CURATED_ACCENTS["Forest Green"])
+    assert silver_surf["canvas"] != green_surf["canvas"]
+    assert green_surf["surface"][1] > green_surf["surface"][0]
