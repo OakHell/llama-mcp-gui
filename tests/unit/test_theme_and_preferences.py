@@ -156,3 +156,95 @@ def test_bundled_font_paths_and_tar_xz_extraction(tmp_path: Path) -> None:
     lig_fonts = discover_fonts(ligatures=True)
     nl_fonts = discover_fonts(ligatures=False)
     assert lig_fonts["mono"] != nl_fonts["mono"] or lig_fonts["bundled_mono"] is None
+
+
+def test_load_ui_preferences_edge_cases(tmp_path: Path) -> None:
+    from llama_mcp_gui.theme import ui_prefs_path
+
+    prefs_file = ui_prefs_path(platform="linux", home=tmp_path)
+    prefs_file.parent.mkdir(parents=True, exist_ok=True)
+
+    # Corrupt JSON -> defaults
+    prefs_file.write_text("{bad json", encoding="utf-8")
+    assert load_ui_preferences(platform="linux", home=tmp_path) == UiPreferences()
+
+    # Non-dict JSON -> defaults
+    prefs_file.write_text("[1, 2, 3]", encoding="utf-8")
+    assert load_ui_preferences(platform="linux", home=tmp_path) == UiPreferences()
+
+    # Invalid accent_rgb, invalid font_choice, legacy numeric font_size without preset
+    prefs_file.write_text(
+        '{"accent_name": "Amber", "accent_rgb": "bad", "font_choice": "comic", "font_size": 20.0}',
+        encoding="utf-8",
+    )
+    loaded = load_ui_preferences(platform="linux", home=tmp_path)
+    assert loaded.accent_rgb == CURATED_ACCENTS["Amber"]
+    assert loaded.font_choice == "sans"
+    assert loaded.font_size_preset == "Large"
+    assert loaded.font_size == 20.0
+
+
+def test_fc_match_and_discover_fonts_cross_platform(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from llama_mcp_gui.theme import _fc_match_font
+
+    # shutil.which returns None
+    monkeypatch.setattr("llama_mcp_gui.theme.shutil.which", lambda _cmd: None)
+    assert _fc_match_font("JetBrains Mono") is None
+
+    # subprocess.run raises OSError
+    monkeypatch.setattr("llama_mcp_gui.theme.shutil.which", lambda _cmd: "/usr/bin/fc-match")
+
+    def _raise_oserror(*_args: object, **_kwargs: object) -> object:
+        raise OSError("boom")
+
+    monkeypatch.setattr("llama_mcp_gui.theme.subprocess.run", _raise_oserror)
+    assert _fc_match_font("JetBrains Mono") is None
+
+    # Non-zero returncode
+    monkeypatch.setattr(
+        "llama_mcp_gui.theme.subprocess.run",
+        lambda *_a, **_kw: SimpleNamespace(returncode=1, stdout=""),
+    )
+    assert _fc_match_font("JetBrains Mono") is None
+
+    # Non-font extension
+    txt_file = tmp_path / "not_a_font.txt"
+    txt_file.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        "llama_mcp_gui.theme.subprocess.run",
+        lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout=f"{txt_file}\n"),
+    )
+    assert _fc_match_font("JetBrains Mono") is None
+
+    # Valid Nerd Font .ttf via fc-match
+    nerd_ttf = tmp_path / "JetBrainsMonoNerdFont-Regular.ttf"
+    nerd_ttf.write_text("", encoding="utf-8")
+    monkeypatch.setattr(
+        "llama_mcp_gui.theme.subprocess.run",
+        lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout=f"{nerd_ttf}\n"),
+    )
+    assert _fc_match_font("JetBrainsMono Nerd Font") == nerd_ttf
+
+    # Cross-platform discover_fonts with Nerd Font + UI font in home dir (hits break)
+    monkeypatch.setattr(
+        "llama_mcp_gui.theme.bundled_font_paths",
+        lambda: {"bundled_mono": None, "bundled_mono_nl": None},
+    )
+    for plat, rel_dir in (
+        ("linux", ".local/share/fonts"),
+        ("freebsd", ".local/share/fonts"),
+        ("darwin", "Library/Fonts"),
+        ("win32", "AppData/Local/Microsoft/Windows/Fonts"),
+    ):
+        home = tmp_path / plat
+        fdir = home / rel_dir
+        fdir.mkdir(parents=True, exist_ok=True)
+        (fdir / "JetBrainsMonoNerdFont-Regular.ttf").write_text("", encoding="utf-8")
+        (fdir / "Inter-Regular.ttf").write_text("", encoding="utf-8")
+        res = discover_fonts(platform=plat, home=home)
+        assert res["mono"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+        assert res["nerd"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+        assert res["ui"] == fdir / "Inter-Regular.ttf"

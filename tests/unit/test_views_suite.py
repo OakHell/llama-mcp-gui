@@ -357,3 +357,66 @@ def test_settings_view_accent_hex_and_desktop_buttons(
     )
     render_settings_view(im2, poller, runner, state)
     assert state.hex_error is not None
+
+
+def test_config_view_interactive_ini_editing_and_doctor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge_ini = tmp_path / "bridge.ini"
+    models_ini = tmp_path / "models.ini"
+    bridge_ini.write_text("[bridge]\nhost = 127.0.0.1\nport = 8080\nauto_spawn = true\n", encoding="utf-8")
+    models_ini.write_text("[coder]\nmodel = /tmp/coder.gguf\n", encoding="utf-8")
+
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.resolve_bridge_workspace", lambda: tmp_path)
+
+    class _InteractiveImgui(_StubImgui):
+        def checkbox(self, label: str, val: bool) -> tuple[bool, bool]:
+            if label.startswith("auto_spawn"):
+                return True, False
+            return False, val
+
+        def input_int(self, label: str, val: int) -> tuple[bool, int]:
+            if label.startswith("port"):
+                return True, 9090
+            return False, val
+
+        def input_text(self, label: str, val: str, _buf: int) -> tuple[bool, str]:
+            if label.startswith("host"):
+                return True, "0.0.0.0"
+            return False, val
+
+    runner: Any = _FakeRunner()
+    poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok", integrity_mode="none"))
+    state = ConfigViewState()
+
+    # First render loads bridge.ini and applies edits
+    im1 = _InteractiveImgui()
+    render_config_view(im1, poller, runner, state)
+    assert state.sections["bridge"]["host"] == "0.0.0.0"
+    assert state.sections["bridge"]["port"] == "9090"
+    assert state.sections["bridge"]["auto_spawn"] == "false"
+    assert state.dirty is True
+
+    # Save & Validate writes updated INI and runs llama-mcp-config check
+    im2 = _StubImgui(clicked_buttons={"Save & Validate"})
+    render_config_view(im2, poller, runner, state)
+    assert state.dirty is False
+    assert "Saved bridge.ini" in state.save_message
+    saved_text = bridge_ini.read_text(encoding="utf-8")
+    assert "port = 9090" in saved_text
+    assert "auto_spawn = false" in saved_text
+    assert runner.calls[-1] == ("llama-mcp-config", ["--log-format", "json", "check", str(bridge_ini)])
+
+    # Switch to models.ini and run Doctor
+    im3 = _StubImgui(clicked_buttons={"Edit models.ini", "Run Doctor"})
+    render_config_view(im3, poller, runner, state)
+    assert state.active_file == "models.ini"
+    assert "coder" in state.sections
+    assert runner.calls[-1] == ("llama-mcp-install", ["--doctor"])
+
+    # Corrupt INI falls back cleanly
+    models_ini.write_text("[unclosed", encoding="utf-8")
+    state.loaded_path = None
+    render_config_view(_StubImgui(), poller, runner, state)
+    assert state.sections == {}
