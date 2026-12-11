@@ -402,13 +402,13 @@ def test_config_view_interactive_ini_editing_and_undo(
         def input_text(self, label: str, val: str, _buf: int) -> tuple[bool, str]:
             if label.startswith("host"):
                 return True, "0.0.0.0"
-            if label == "New Preset":
+            if label == "##new_preset_name":
                 return True, "reasoner"
             if label == "New Section":
                 return True, "tool:grep"
-            if label.startswith("New Key"):
+            if label.startswith("##add_key_"):
                 return True, "custom_flag"
-            if label.startswith("New Value"):
+            if label.startswith("##add_val_"):
                 return True, "1"
             return False, val
 
@@ -454,10 +454,13 @@ def test_config_view_interactive_ini_editing_and_undo(
     render_config_view(_StubImgui(clicked_buttons={"coder"}), poller, runner, state)
     assert state.selected_preset == "coder"
     render_config_view(_InteractiveImgui(clicked_buttons={"Browse##coder.model"}), poller, runner, state)
+    if state.browse_thread is not None:
+        state.browse_thread.join(timeout=2.0)
+    render_config_view(_StubImgui(), poller, runner, state)
     assert state.sections["coder"]["model"] == "/tmp/picked.gguf"
     assert "image" in state.sections["coder"]["modalities_in"]
     render_config_view(_StubImgui(clicked_buttons={"+"}), poller, runner, state)
-    render_config_view(_InteractiveImgui(clicked_buttons={"Add Preset"}), poller, runner, state)
+    render_config_view(_InteractiveImgui(clicked_buttons={"Create##create_preset"}), poller, runner, state)
     assert "reasoner" in state.sections
     assert state.selected_preset == "reasoner"
 
@@ -466,12 +469,14 @@ def test_config_view_interactive_ini_editing_and_undo(
     render_config_view(_StubImgui(clicked_buttons={"Discard##modal"}), poller, runner, state)
     assert state.active_file == "tools.ini"
 
-    # 3. tools.ini: optional new file badge + Add Section + Add Setting
-    im_tools = _InteractiveImgui(clicked_buttons={"+ Add Section"})
+    # 3. tools.ini: optional new file badge + Create Example tools.ini + Add Section + Add Setting
+    im_tools = _InteractiveImgui(clicked_buttons={"Create Example tools.ini"})
     render_config_view(im_tools, poller, runner, state)
     assert any("tools.ini (new — optional)" in t for t in im_tools.texts)
+    assert "tool:git_status" in state.sections
+    render_config_view(_InteractiveImgui(clicked_buttons={"+ Add Section"}), poller, runner, state)
     assert "tool:grep" in state.sections
-    render_config_view(_InteractiveImgui(clicked_buttons={"+ Add Setting##tool:grep"}), poller, runner, state)
+    render_config_view(_InteractiveImgui(clicked_buttons={"Add##add_btn_tools.ini_tool:grep"}), poller, runner, state)
     assert state.sections["tool:grep"]["custom_flag"] == "1"
 
 

@@ -6,6 +6,7 @@ import configparser
 import shutil
 import subprocess
 import sys
+import threading
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +66,17 @@ KNOWN_SCHEMA_KEYS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+EXAMPLE_TOOLS_INI: dict[str, dict[str, str]] = {
+    "tool:git_status": {
+        "command": "git",
+        "args_template": '["status", "--short"]',
+        "description": "Show git working tree status",
+        "timeout_sec": "10",
+        "enabled": "true",
+        "allow_write": "false",
+    }
+}
+
 
 @dataclass
 class ConfigViewState:
@@ -81,12 +93,15 @@ class ConfigViewState:
     adding_preset: bool = False
     new_preset_name: str = ""
     new_section_name: str = ""
-    new_key_name: str = ""
-    new_key_value: str = ""
+    add_key_by_section: dict[tuple[str, str], str] = field(default_factory=dict)
+    add_val_by_section: dict[tuple[str, str], str] = field(default_factory=dict)
     pending_tab: str | None = None
     pending_nav_view: str | None = None
     resolved_nav_view: str | None = None
     unsaved_modal_open: bool = False
+    browse_thread: threading.Thread | None = None
+    browse_target: tuple[str, str, str] | None = None
+    browse_result: list[str | None] = field(default_factory=list)
     save_message: str = ""
     save_error: str = ""
 
@@ -95,6 +110,14 @@ def _poll_config_future(state: ConfigViewState) -> None:
     if state.pending_future is not None and state.pending_future.done():
         state.last_result = state.pending_future.result()
         state.pending_future = None
+    if state.browse_thread is not None and not state.browse_thread.is_alive():
+        if state.browse_result and state.browse_result[0] and state.browse_target is not None:
+            b_file, b_sec, b_key = state.browse_target
+            if b_file == state.active_file and b_sec in state.sections:
+                state.sections[b_sec][b_key] = state.browse_result[0]
+        state.browse_thread = None
+        state.browse_target = None
+        state.browse_result.clear()
 
 
 def _run_config_cmd(
@@ -205,6 +228,20 @@ def pick_filesystem_path(kind: str = "file", initial_dir: Path | None = None) ->
         return None
 
 
+def _start_async_browse(state: ConfigViewState, section: str, key: str, kind: str, initial_dir: Path) -> None:
+    if state.browse_thread is not None and state.browse_thread.is_alive():
+        return
+    state.browse_target = (state.active_file, section, key)
+    state.browse_result = []
+
+    def _worker() -> None:
+        state.browse_result.append(pick_filesystem_path(kind=kind, initial_dir=initial_dir))
+
+    t = threading.Thread(target=_worker, daemon=True)
+    state.browse_thread = t
+    t.start()
+
+
 def _models_presets(ws: Path, state: ConfigViewState) -> tuple[list[str], list[str]]:
     """Return ``(all_presets, embedding_presets)`` from models.ini."""
     models_sec = state.sections if state.active_file == "models.ini" else _load_ini_sections(ws / "models.ini")
@@ -224,8 +261,7 @@ def _render_combo(imgui_mod: Any, label: str, current: str, options: list[str]) 
         new_val = current
         if imgui_mod.begin_combo(label, current or "(none)"):
             for opt in options:
-                is_selected = opt == current
-                if imgui_mod.selectable(opt or "(none)", is_selected):
+                if imgui_mod.selectable(opt or "(none)", opt == current):
                     new_val = opt
                     changed = opt != current
             imgui_mod.end_combo()
@@ -299,6 +335,53 @@ def _render_ini_field(
     return bool(changed), str(new_str)
 
 
+def _set_responsive_width(imgui_mod: Any, fraction: float) -> None:
+    if hasattr(imgui_mod, "get_content_region_avail") and hasattr(imgui_mod, "set_next_item_width"):
+        avail = float(imgui_mod.get_content_region_avail()[0])
+        if avail > 0:
+            imgui_mod.set_next_item_width(max(80.0, avail * fraction))
+
+
+def _render_add_setting_bar(
+    imgui_mod: Any,
+    state: ConfigViewState,
+    section: str,
+    items: dict[str, str],
+) -> None:
+    """Render per-section isolated + Add Setting bar (guided-only for bridge.ini)."""
+    buf_key = (state.active_file, section)
+    cur_key = state.add_key_by_section.get(buf_key, "")
+    cur_val = state.add_val_by_section.get(buf_key, "")
+    avail_keys = [k for k in KNOWN_SCHEMA_KEYS.get(state.active_file, ()) if k not in items]
+
+    if state.active_file == "bridge.ini":
+        if not avail_keys:
+            imgui_mod.text("All bridge.ini keys configured")
+            return
+        _set_responsive_width(imgui_mod, 0.35)
+        ck, nk = _render_combo(imgui_mod, f"##add_key_{state.active_file}_{section}", cur_key or avail_keys[0], avail_keys)
+        selected_key = nk if ck else (cur_key if cur_key in avail_keys else avail_keys[0])
+        state.add_key_by_section[buf_key] = selected_key
+    else:
+        _set_responsive_width(imgui_mod, 0.35)
+        ck, nk = imgui_mod.input_text(f"##add_key_{state.active_file}_{section}", cur_key, 64)
+        if ck:
+            state.add_key_by_section[buf_key] = nk
+        selected_key = state.add_key_by_section.get(buf_key, "")
+
+    imgui_mod.same_line()
+    _set_responsive_width(imgui_mod, 0.45)
+    cv, nv = imgui_mod.input_text(f"##add_val_{state.active_file}_{section}", cur_val, 128)
+    if cv:
+        state.add_val_by_section[buf_key] = nv
+
+    imgui_mod.same_line()
+    if imgui_mod.button(f"Add##add_btn_{state.active_file}_{section}") and selected_key.strip():
+        items[selected_key.strip()] = state.add_val_by_section.get(buf_key, "")
+        state.add_key_by_section[buf_key] = ""
+        state.add_val_by_section[buf_key] = ""
+
+
 def _render_section_fields(
     imgui_mod: Any,
     state: ConfigViewState,
@@ -310,7 +393,7 @@ def _render_section_fields(
     all_presets: list[str],
     embed_presets: list[str],
 ) -> None:
-    """Render all fields in a section with per-line undo, path pickers, and + Add Setting."""
+    """Render all fields in a section with per-line undo, async path pickers, and + Add Setting."""
     saved_items = state.saved_sections.get(section, {})
     for key, val in list(items.items()):
         changed, new_val = _render_ini_field(
@@ -328,11 +411,12 @@ def _render_section_fields(
 
         if not read_only and key in PATH_KEYS:
             imgui_mod.same_line()
-            if imgui_mod.button(f"Browse##{section}.{key}"):
+            browsing = state.browse_thread is not None and state.browse_thread.is_alive()
+            btn_label = f"Opening...##{section}.{key}" if browsing else f"Browse##{section}.{key}"
+            if imgui_mod.button(btn_label) and not browsing:
                 kind = "dir" if key in DIR_PATH_KEYS else "file"
-                picked = pick_filesystem_path(kind=kind, initial_dir=ws / "models" if (ws / "models").is_dir() else ws)
-                if picked:
-                    items[key] = picked
+                initial = ws / "models" if (ws / "models").is_dir() else ws
+                _start_async_browse(state, section, key, kind, initial)
 
         if not read_only and items.get(key) != saved_items.get(key):
             imgui_mod.same_line()
@@ -343,18 +427,7 @@ def _render_section_fields(
                     del items[key]
 
     if not read_only:
-        c_k, n_k = imgui_mod.input_text(f"New Key##{section}", state.new_key_name, 64)
-        if c_k:
-            state.new_key_name = n_k
-        imgui_mod.same_line()
-        c_v, n_v = imgui_mod.input_text(f"New Value##{section}", state.new_key_value, 128)
-        if c_v:
-            state.new_key_value = n_v
-        imgui_mod.same_line()
-        if imgui_mod.button(f"+ Add Setting##{section}") and state.new_key_name.strip():
-            items[state.new_key_name.strip()] = state.new_key_value
-            state.new_key_name = ""
-            state.new_key_value = ""
+        _render_add_setting_bar(imgui_mod, state, section, items)
 
 
 def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_only: bool) -> str | None:
@@ -380,15 +453,15 @@ def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_on
             state.adding_preset = not state.adding_preset
 
         if state.adding_preset:
-            changed_name, new_name = imgui_mod.input_text("New Preset", state.new_preset_name, 64)
+            changed_name, new_name = imgui_mod.input_text("##new_preset_name", state.new_preset_name, 64)
             if changed_name:
                 state.new_preset_name = new_name
             imgui_mod.same_line()
-            if imgui_mod.button("Add Preset") and state.new_preset_name.strip():
+            if imgui_mod.button("Create##create_preset"):
                 sec_name = state.new_preset_name.strip()
-                if sec_name not in state.sections:
+                if sec_name and sec_name not in state.sections:
                     state.sections[sec_name] = {"model": "", "modalities_in": "text", "modalities_out": "text"}
-                state.selected_preset = sec_name
+                    state.selected_preset = sec_name
                 state.new_preset_name = ""
                 state.adding_preset = False
 
@@ -526,6 +599,8 @@ def render_config_view(
                 embed_presets=embed_presets,
             )
         if state.active_file == "tools.ini" and not read_only:
+            if not state.sections and imgui_mod.button("Create Example tools.ini"):
+                state.sections = _copy_sections(EXAMPLE_TOOLS_INI)
             c_s, n_s = imgui_mod.input_text("New Section", state.new_section_name, 64)
             if c_s:
                 state.new_section_name = n_s
