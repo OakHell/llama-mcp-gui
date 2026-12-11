@@ -24,7 +24,7 @@ from llama_mcp_gui.theme import (
     load_ui_preferences,
 )
 from llama_mcp_gui.views.chat_view import ChatViewState, render_chat_view
-from llama_mcp_gui.views.config_view import ConfigViewState, render_config_view
+from llama_mcp_gui.views.config_view import ConfigViewState, is_config_dirty, render_config_view
 from llama_mcp_gui.views.dashboard import DashboardState, render_dashboard
 from llama_mcp_gui.views.enterprise_view import EnterpriseViewState, render_enterprise_view
 from llama_mcp_gui.views.models_view import ModelsViewState, render_models_view
@@ -305,7 +305,10 @@ def run_gui_loop(
                     for view_name in NAV_VIEWS:
                         pill_label = f"> {view_name}" if active_view == view_name else f"  {view_name}"
                         if imgui.button(pill_label):
-                            active_view = view_name
+                            if active_view == "Config" and view_name != "Config" and is_config_dirty(config_state):
+                                config_state.pending_nav_view = view_name
+                            else:
+                                active_view = view_name
                     imgui.separator()
                     imgui.text(f"Preset: {chat_state.preset}")
                     if imgui.button("Install Desktop"):
@@ -328,6 +331,9 @@ def run_gui_loop(
                         render_models_view(imgui, runner, models_state)
                     elif active_view == "Config":
                         render_config_view(imgui, poller, runner, config_state)
+                        if config_state.resolved_nav_view is not None:
+                            active_view = config_state.resolved_nav_view
+                            config_state.resolved_nav_view = None
                     elif active_view == "Enterprise":
                         render_enterprise_view(imgui, poller, runner, enterprise_state)
                     else:

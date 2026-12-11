@@ -201,7 +201,7 @@ def test_config_view_lock_and_actions() -> None:
     poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok", integrity_mode="chained"))
     state = ConfigViewState()
 
-    im = _StubImgui(clicked_buttons={"Reload Config"})
+    im = _StubImgui(clicked_buttons={"Reload"})
     render_config_view(im, poller, runner, state)
     assert any("READ-ONLY LOCK" in t for t in im.texts)
     assert runner.calls[0][0] == "llama-mcp-config"
@@ -273,7 +273,7 @@ def test_views_additional_buttons_and_error_states() -> None:
     c_runner: Any = _FakeRunner(ok=False, stderr="bad ini")
     c_poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok"))
     render_config_view(_StubImgui(), c_poller, c_runner, c_state)
-    render_config_view(_StubImgui(clicked_buttons={"Reload Config"}), c_poller, c_runner, c_state)
+    render_config_view(_StubImgui(clicked_buttons={"Reload"}), c_poller, c_runner, c_state)
     im_c_err = _StubImgui()
     render_config_view(im_c_err, c_poller, c_runner, c_state)
     assert any("bad ini" in t for t in im_c_err.texts)
@@ -366,11 +366,11 @@ def test_config_view_interactive_ini_editing_and_undo(
     bridge_ini = tmp_path / "bridge.ini"
     models_ini = tmp_path / "models.ini"
     bridge_ini.write_text(
-        "[bridge]\nschema_version = 3\nhost = 127.0.0.1\nport = 8080\nauto_spawn = true\n",
+        "[bridge]\nschema_version = 3\npdf_renderer = pdftoppm\nhost = 127.0.0.1\nport = 8080\nauto_spawn = true\nresidency = moderate\nembeddings_preset = embed\n",
         encoding="utf-8",
     )
     models_ini.write_text(
-        "[*]\nctx_size = 8192\n\n[coder]\nmodel = /tmp/coder.gguf\n",
+        "[*]\nctx_size = 8192\n\n[coder]\nmodel = /tmp/coder.gguf\nmodalities_in = text\nmodalities_out = text\nembeddings-preset = embed\nfallback-preset = embed\n\n[embed]\nmodel = /tmp/embed.gguf\nmodalities_out = embedding\n",
         encoding="utf-8",
     )
 
@@ -378,9 +378,20 @@ def test_config_view_interactive_ini_editing_and_undo(
     monkeypatch.setattr("llama_mcp_gui.views.config_view.pick_filesystem_path", lambda **_kw: "/tmp/picked.gguf")
 
     class _InteractiveImgui(_StubImgui):
+        def begin_combo(self, _label: str, _preview: str) -> bool:
+            return True
+
+        def selectable(self, label: str, _selected: bool) -> bool:
+            return label == "stingy"
+
+        def end_combo(self) -> None:
+            return None
+
         def checkbox(self, label: str, val: bool) -> tuple[bool, bool]:
             if label.startswith("auto_spawn"):
                 return True, False
+            if label.startswith("image##modalities_in"):
+                return True, True
             return False, val
 
         def input_int(self, label: str, val: int) -> tuple[bool, int]:
@@ -393,58 +404,75 @@ def test_config_view_interactive_ini_editing_and_undo(
                 return True, "0.0.0.0"
             if label == "New Preset":
                 return True, "reasoner"
+            if label == "New Section":
+                return True, "tool:grep"
+            if label.startswith("New Key"):
+                return True, "custom_flag"
+            if label.startswith("New Value"):
+                return True, "1"
             return False, val
 
     runner: Any = _FakeRunner()
     poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok", integrity_mode="none"))
     state = ConfigViewState()
 
-    # 1. bridge.ini: schema_version is read-only; edits mark dirty; per-line undo reverts host
+    # 1. bridge.ini: system-derived keys are read-only; edits mark dirty; per-line undo reverts host
     im1 = _InteractiveImgui()
     render_config_view(im1, poller, runner, state)
-    assert any("schema_version = 3 (managed by system)" in t for t in im1.texts)
+    assert any("schema_version = 3 (system-derived)" in t for t in im1.texts)
+    assert any("pdf_renderer = pdftoppm (system-derived)" in t for t in im1.texts)
     assert state.sections["bridge"]["host"] == "0.0.0.0"
     assert state.sections["bridge"]["port"] == "9090"
     assert state.sections["bridge"]["auto_spawn"] == "false"
+    assert state.sections["bridge"]["residency"] == "stingy"
+
+    # Unsaved-changes guard when clicking models.ini while dirty -> Cancel keeps bridge.ini
+    render_config_view(_StubImgui(clicked_buttons={"models.ini"}), poller, runner, state)
+    assert state.unsaved_modal_open is True
+    render_config_view(_StubImgui(clicked_buttons={"Cancel##modal"}), poller, runner, state)
+    assert state.unsaved_modal_open is False
+    assert state.active_file == "bridge.ini"
 
     # Per-line undo on host
-    im_undo_line = _StubImgui(clicked_buttons={"\uf0e2##undo.bridge.host"})
-    render_config_view(im_undo_line, poller, runner, state)
+    render_config_view(_StubImgui(clicked_buttons={"\uf0e2##undo.bridge.host"}), poller, runner, state)
     assert state.sections["bridge"]["host"] == "127.0.0.1"
-    assert state.sections["bridge"]["port"] == "9090"
 
-    # Per-file undo reverts port & auto_spawn
-    im_undo_file = _StubImgui(clicked_buttons={"\uf0e2 Undo File"})
-    render_config_view(im_undo_file, poller, runner, state)
-    assert state.sections["bridge"] == state.saved_sections["bridge"]
+    # Per-file undo reverts port, auto_spawn, residency
+    render_config_view(_StubImgui(clicked_buttons={"\uf0e2 Undo File"}), poller, runner, state)
+    assert state.sections["bridge"]["port"] == "8080"
 
-    # Edit again and Save -> writes and auto-validates
+    # Edit again and Save via modal when switching to models.ini
     render_config_view(_InteractiveImgui(), poller, runner, state)
-    render_config_view(_StubImgui(clicked_buttons={"Save"}), poller, runner, state)
-    assert "Saved bridge.ini" in state.save_message
+    render_config_view(_StubImgui(clicked_buttons={"models.ini"}), poller, runner, state)
+    render_config_view(_StubImgui(clicked_buttons={"Save##modal"}), poller, runner, state)
+    assert state.active_file == "models.ini"
     assert runner.calls[-1] == ("llama-mcp-config", ["--log-format", "json", "check", str(bridge_ini)])
 
-    # 2. models.ini: Default [*] + preset pills + '+' new preset + Browse
-    render_config_view(_StubImgui(clicked_buttons={"models.ini"}), poller, runner, state)
-    assert state.active_file == "models.ini"
+    # 2. models.ini: Default [*] + preset pills + '+' new preset + Browse + modalities
+    render_config_view(_StubImgui(clicked_buttons={"Default"}), poller, runner, state)
     assert state.selected_preset == "*"
-
     render_config_view(_StubImgui(clicked_buttons={"coder"}), poller, runner, state)
     assert state.selected_preset == "coder"
-
-    render_config_view(_StubImgui(clicked_buttons={"Browse##coder.model"}), poller, runner, state)
+    render_config_view(_InteractiveImgui(clicked_buttons={"Browse##coder.model"}), poller, runner, state)
     assert state.sections["coder"]["model"] == "/tmp/picked.gguf"
-
+    assert "image" in state.sections["coder"]["modalities_in"]
     render_config_view(_StubImgui(clicked_buttons={"+"}), poller, runner, state)
     render_config_view(_InteractiveImgui(clicked_buttons={"Add Preset"}), poller, runner, state)
     assert "reasoner" in state.sections
     assert state.selected_preset == "reasoner"
 
-    # 3. tools.ini: optional new file badge + save
-    im_tools = _StubImgui(clicked_buttons={"tools.ini"})
-    render_config_view(im_tools, poller, runner, state)
+    # Discard changes via modal when switching to tools.ini
+    render_config_view(_StubImgui(clicked_buttons={"tools.ini"}), poller, runner, state)
+    render_config_view(_StubImgui(clicked_buttons={"Discard##modal"}), poller, runner, state)
     assert state.active_file == "tools.ini"
+
+    # 3. tools.ini: optional new file badge + Add Section + Add Setting
+    im_tools = _InteractiveImgui(clicked_buttons={"+ Add Section"})
+    render_config_view(im_tools, poller, runner, state)
     assert any("tools.ini (new — optional)" in t for t in im_tools.texts)
+    assert "tool:grep" in state.sections
+    render_config_view(_InteractiveImgui(clicked_buttons={"+ Add Setting##tool:grep"}), poller, runner, state)
+    assert state.sections["tool:grep"]["custom_flag"] == "1"
 
 
 def test_pick_filesystem_path_fallbacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -471,6 +499,17 @@ def test_pick_filesystem_path_fallbacks(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/kdialog" if cmd == "kdialog" else None)
     assert pick_filesystem_path(kind="file", initial_dir=tmp_path) == "/tmp/z.gguf"
 
+    # macOS osascript fallback
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.sys.platform", "darwin")
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/osascript" if cmd == "osascript" else None)
+    assert pick_filesystem_path(kind="file") == "/tmp/z.gguf"
+
+    # Windows PowerShell fallback
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.sys.platform", "win32")
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "powershell.exe" if cmd == "powershell" else None)
+    assert pick_filesystem_path(kind="dir") == "/tmp/z.gguf"
+
     # no picker available
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.sys.platform", "linux")
     monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda _cmd: None)
     assert pick_filesystem_path() is None

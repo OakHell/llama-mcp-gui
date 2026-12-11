@@ -21,6 +21,49 @@ from llama_mcp_gui.bridge_client import (
 INI_FILES: tuple[str, ...] = ("bridge.ini", "models.ini", "tools.ini")
 PATH_KEYS: frozenset[str] = frozenset({"model", "mmproj", "lora", "draft_model", "models_dir", "cache_dir"})
 DIR_PATH_KEYS: frozenset[str] = frozenset({"models_dir", "cache_dir"})
+RESIDENCY_OPTIONS: tuple[str, ...] = ("stingy", "moderate", "snappy")
+SYSTEM_DERIVED_KEYS: frozenset[str] = frozenset(
+    {"schema_version", "pdf_renderer", "svg_renderer", "search_backend"}
+)
+VALID_MODALITIES: tuple[str, ...] = ("text", "image", "audio", "embedding")
+
+KNOWN_SCHEMA_KEYS: dict[str, tuple[str, ...]] = {
+    "bridge.ini": (
+        "host",
+        "port",
+        "residency",
+        "auto_spawn",
+        "models_max",
+        "sleep_idle_seconds",
+        "fallback_on_oom",
+        "embeddings_preset",
+        "max_tokens",
+        "timeout",
+    ),
+    "models.ini": (
+        "model",
+        "mmproj",
+        "lora",
+        "draft_model",
+        "ctx_size",
+        "n_gpu_layers",
+        "modalities_in",
+        "modalities_out",
+        "embeddings-preset",
+        "fallback-preset",
+        "system_prompt",
+    ),
+    "tools.ini": (
+        "command",
+        "args_template",
+        "description",
+        "schema",
+        "timeout_sec",
+        "max_output_bytes",
+        "enabled",
+        "allow_write",
+    ),
+}
 
 
 @dataclass
@@ -37,6 +80,13 @@ class ConfigViewState:
     selected_preset: str = "*"
     adding_preset: bool = False
     new_preset_name: str = ""
+    new_section_name: str = ""
+    new_key_name: str = ""
+    new_key_value: str = ""
+    pending_tab: str | None = None
+    pending_nav_view: str | None = None
+    resolved_nav_view: str | None = None
+    unsaved_modal_open: bool = False
     save_message: str = ""
     save_error: str = ""
 
@@ -61,6 +111,11 @@ def _run_config_cmd(
 
 def _copy_sections(sections: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
     return {sec: dict(kv) for sec, kv in sections.items()}
+
+
+def is_config_dirty(state: ConfigViewState) -> bool:
+    """Return True when the active INI buffer has unsaved edits."""
+    return state.sections != state.saved_sections
 
 
 def _load_ini_sections(path: Path) -> dict[str, dict[str, str]]:
@@ -88,25 +143,32 @@ def _write_ini_sections(path: Path, sections: dict[str, dict[str, str]]) -> None
 
 
 def pick_filesystem_path(kind: str = "file", initial_dir: Path | None = None) -> str | None:
-    """Open a native file/directory picker with tkinter, zenity, kdialog, or osascript."""
+    """Open a native OS file/directory picker (zenity/kdialog/osascript/PowerShell, tk fallback)."""
     start = str(initial_dir) if initial_dir and initial_dir.exists() else ""
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
 
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            chosen = (
-                filedialog.askdirectory(initialdir=start or None)
+    if sys.platform == "darwin" and shutil.which("osascript"):
+        verb = "choose folder" if kind == "dir" else "choose file"
+        proc = subprocess.run(
+            ["osascript", "-e", f"POSIX path of ({verb})"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.stdout.strip() or None if proc.returncode == 0 else None
+
+    if sys.platform.startswith("win") and shutil.which("powershell"):
+        ps_script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            + (
+                "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                "if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }"
                 if kind == "dir"
-                else filedialog.askopenfilename(initialdir=start or None)
+                else "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                "if ($d.ShowDialog() -eq 'OK') { $d.FileName }"
             )
-        finally:
-            root.destroy()
-        return chosen or None
-    except (ImportError, RuntimeError, OSError):
-        chosen = ""
+        )
+        proc = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, text=True, check=False)
+        return proc.stdout.strip() or None if proc.returncode == 0 else None
 
     if shutil.which("zenity"):
         cmd = ["zenity", "--file-selection"]
@@ -124,17 +186,73 @@ def pick_filesystem_path(kind: str = "file", initial_dir: Path | None = None) ->
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         return proc.stdout.strip() or None if proc.returncode == 0 else None
 
-    if sys.platform == "darwin" and shutil.which("osascript"):
-        verb = "choose folder" if kind == "dir" else "choose file"
-        proc = subprocess.run(
-            ["osascript", "-e", f"POSIX path of ({verb})"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return proc.stdout.strip() or None if proc.returncode == 0 else None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
 
-    return None
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            chosen = (
+                filedialog.askdirectory(initialdir=start or None)
+                if kind == "dir"
+                else filedialog.askopenfilename(initialdir=start or None)
+            )
+        finally:
+            root.destroy()
+        return chosen or None
+    except (ImportError, RuntimeError, OSError):
+        return None
+
+
+def _models_presets(ws: Path, state: ConfigViewState) -> tuple[list[str], list[str]]:
+    """Return ``(all_presets, embedding_presets)`` from models.ini."""
+    models_sec = state.sections if state.active_file == "models.ini" else _load_ini_sections(ws / "models.ini")
+    all_presets = [s for s in models_sec if s != "*"]
+    embed_presets = [
+        s
+        for s in all_presets
+        if "embedding" in {m.strip().lower() for m in models_sec[s].get("modalities_out", "").split(",") if m.strip()}
+    ]
+    return all_presets, embed_presets
+
+
+def _render_combo(imgui_mod: Any, label: str, current: str, options: list[str]) -> tuple[bool, str]:
+    """Render an ImGui combo box if supported, falling back to input_text."""
+    if hasattr(imgui_mod, "begin_combo") and hasattr(imgui_mod, "selectable") and hasattr(imgui_mod, "end_combo"):
+        changed = False
+        new_val = current
+        if imgui_mod.begin_combo(label, current or "(none)"):
+            for opt in options:
+                is_selected = opt == current
+                if imgui_mod.selectable(opt or "(none)", is_selected):
+                    new_val = opt
+                    changed = opt != current
+            imgui_mod.end_combo()
+        return changed, new_val
+    changed, new_str = imgui_mod.input_text(label, current, 256)
+    return bool(changed), str(new_str)
+
+
+def _render_modalities(imgui_mod: Any, widget_id: str, value: str) -> tuple[bool, str]:
+    """Render multi-select checkboxes for VALID_MODALITIES."""
+    if not hasattr(imgui_mod, "checkbox"):
+        changed, new_str = imgui_mod.input_text(widget_id, value, 256)
+        return bool(changed), str(new_str)
+    selected = {m.strip().lower() for m in value.split(",") if m.strip()}
+    changed = False
+    imgui_mod.text(widget_id.split("##")[0] + ":")
+    for mod in VALID_MODALITIES:
+        imgui_mod.same_line()
+        c, checked = imgui_mod.checkbox(f"{mod}##{widget_id}.{mod}", mod in selected)
+        if c:
+            changed = True
+            if checked:
+                selected.add(mod)
+            else:
+                selected.discard(mod)
+    ordered = [m for m in VALID_MODALITIES if m in selected]
+    return changed, ", ".join(ordered) if ordered else "text"
 
 
 def _render_ini_field(
@@ -145,10 +263,12 @@ def _render_ini_field(
     *,
     read_only: bool,
     active_file: str,
+    all_presets: list[str],
+    embed_presets: list[str],
 ) -> tuple[bool, str]:
-    """Render a single INI key/value widget respecting types and read-only lock."""
-    if active_file == "bridge.ini" and key == "schema_version":
-        imgui_mod.text(f"  schema_version = {value} (managed by system)")
+    """Render a single INI key/value widget respecting schema types and read-only locks."""
+    if active_file == "bridge.ini" and key in SYSTEM_DERIVED_KEYS:
+        imgui_mod.text(f"  {key} = {value} (system-derived)")
         return False, value
 
     if read_only:
@@ -156,6 +276,15 @@ def _render_ini_field(
         return False, value
 
     widget_id = f"{key}##{section}.{key}"
+    if active_file == "bridge.ini" and key == "residency":
+        return _render_combo(imgui_mod, widget_id, value, list(RESIDENCY_OPTIONS))
+    if key in {"embeddings_preset", "embeddings-preset"}:
+        return _render_combo(imgui_mod, widget_id, value, ["", *embed_presets])
+    if key == "fallback-preset":
+        return _render_combo(imgui_mod, widget_id, value, ["", *all_presets])
+    if key in {"modalities_in", "modalities_out"}:
+        return _render_modalities(imgui_mod, widget_id, value)
+
     lower = value.strip().lower()
     if lower in {"true", "false"} and hasattr(imgui_mod, "checkbox"):
         changed, new_bool = imgui_mod.checkbox(widget_id, lower == "true")
@@ -178,8 +307,10 @@ def _render_section_fields(
     *,
     read_only: bool,
     ws: Path,
+    all_presets: list[str],
+    embed_presets: list[str],
 ) -> None:
-    """Render all fields in a section with per-line undo and path pickers."""
+    """Render all fields in a section with per-line undo, path pickers, and + Add Setting."""
     saved_items = state.saved_sections.get(section, {})
     for key, val in list(items.items()):
         changed, new_val = _render_ini_field(
@@ -189,6 +320,8 @@ def _render_section_fields(
             val,
             read_only=read_only,
             active_file=state.active_file,
+            all_presets=all_presets,
+            embed_presets=embed_presets,
         )
         if changed:
             items[key] = new_val
@@ -208,6 +341,20 @@ def _render_section_fields(
                     items[key] = saved_items[key]
                 else:
                     del items[key]
+
+    if not read_only:
+        c_k, n_k = imgui_mod.input_text(f"New Key##{section}", state.new_key_name, 64)
+        if c_k:
+            state.new_key_name = n_k
+        imgui_mod.same_line()
+        c_v, n_v = imgui_mod.input_text(f"New Value##{section}", state.new_key_value, 128)
+        if c_v:
+            state.new_key_value = n_v
+        imgui_mod.same_line()
+        if imgui_mod.button(f"+ Add Setting##{section}") and state.new_key_name.strip():
+            items[state.new_key_name.strip()] = state.new_key_value
+            state.new_key_name = ""
+            state.new_key_value = ""
 
 
 def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_only: bool) -> str | None:
@@ -240,7 +387,7 @@ def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_on
             if imgui_mod.button("Add Preset") and state.new_preset_name.strip():
                 sec_name = state.new_preset_name.strip()
                 if sec_name not in state.sections:
-                    state.sections[sec_name] = {"model": ""}
+                    state.sections[sec_name] = {"model": "", "modalities_in": "text", "modalities_out": "text"}
                 state.selected_preset = sec_name
                 state.new_preset_name = ""
                 state.adding_preset = False
@@ -252,13 +399,39 @@ def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_on
     return presets[0] if presets else None
 
 
+def _save_active_ini(state: ConfigViewState, runner: BridgeCommandRunner, target_path: Path) -> bool:
+    """Write active INI to disk and trigger validation for bridge.ini / models.ini."""
+    try:
+        _write_ini_sections(target_path, state.sections)
+    except OSError as exc:
+        state.save_error = f"Save failed: {exc}"
+        return False
+    state.saved_sections = _copy_sections(state.sections)
+    state.save_error = ""
+    state.save_message = f"Saved {target_path.name}"
+    if state.active_file in {"bridge.ini", "models.ini"}:
+        _run_config_cmd(state, runner, "Save", ["--log-format", "json", "check", str(target_path)])
+    return True
+
+
+def _apply_pending_switch(state: ConfigViewState) -> None:
+    if state.pending_tab is not None:
+        state.active_file = state.pending_tab
+        state.loaded_path = None
+        state.pending_tab = None
+    if state.pending_nav_view is not None:
+        state.resolved_nav_view = state.pending_nav_view
+        state.pending_nav_view = None
+    state.unsaved_modal_open = False
+
+
 def render_config_view(
     imgui_mod: Any,
     poller: BridgeHttpPoller,
     runner: BridgeCommandRunner,
     state: ConfigViewState,
 ) -> None:
-    """Render the Config view with interactive INI editing, undo, and integrity-mode lock."""
+    """Render the Config view with schema-guided pickers, undo, and unsaved-changes guard."""
     _poll_config_future(state)
     snap = poller.snapshot()
     read_only = snap.integrity_mode in {"static", "chained"}
@@ -273,12 +446,18 @@ def render_config_view(
         )
 
     ws = resolve_bridge_workspace()
+    dirty = is_config_dirty(state)
+
     for idx, fname in enumerate(INI_FILES):
         if idx > 0:
             imgui_mod.same_line()
-        if imgui_mod.button(fname):
-            state.active_file = fname
-            state.loaded_path = None
+        if imgui_mod.button(fname) and fname != state.active_file:
+            if dirty and not read_only:
+                state.pending_tab = fname
+                state.unsaved_modal_open = True
+            else:
+                state.active_file = fname
+                state.loaded_path = None
 
     target_path = ws / state.active_file
     if state.loaded_path != target_path:
@@ -290,41 +469,32 @@ def render_config_view(
         state.adding_preset = False
         state.save_message = ""
         state.save_error = ""
+        dirty = False
 
     if state.active_file == "tools.ini" and not target_path.is_file():
         imgui_mod.text_colored((0.65, 0.72, 0.82, 1.0), "tools.ini (new — optional)")
 
-    dirty = state.sections != state.saved_sections
-
     if not read_only and imgui_mod.button("Save"):
-        try:
-            _write_ini_sections(target_path, state.sections)
-            state.saved_sections = _copy_sections(state.sections)
-            state.save_error = ""
-            state.save_message = f"Saved {target_path.name}"
-            if state.active_file in {"bridge.ini", "models.ini"}:
-                _run_config_cmd(state, runner, "Save", ["--log-format", "json", "check", str(target_path)])
-        except OSError as exc:
-            state.save_error = f"Save failed: {exc}"
-
-    if not read_only and dirty:
-        imgui_mod.same_line()
-        if imgui_mod.button("\uf0e2 Undo File"):
-            state.sections = _copy_sections(state.saved_sections)
+        _save_active_ini(state, runner, target_path)
 
     if not read_only:
         imgui_mod.same_line()
-    if imgui_mod.button("Reload Config"):
+    if not read_only and dirty:
+        if imgui_mod.button("\uf0e2 Undo File"):
+            state.sections = _copy_sections(state.saved_sections)
+    elif imgui_mod.button("Reload"):
         loaded = _load_ini_sections(target_path)
         state.sections = loaded
         state.saved_sections = _copy_sections(loaded)
         state.loaded_path = target_path
-        _run_config_cmd(state, runner, "Reload Config", ["--log-format", "json", "check", str(target_path)])
+        _run_config_cmd(state, runner, "Reload", ["--log-format", "json", "check", str(target_path)])
 
     if state.save_error:
         imgui_mod.text_colored((0.90, 0.35, 0.35, 1.0), state.save_error)
     elif state.save_message:
         imgui_mod.text_colored((0.35, 0.85, 0.55, 1.0), state.save_message)
+
+    all_presets, embed_presets = _models_presets(ws, state)
 
     imgui_mod.separator()
     if state.active_file == "models.ini":
@@ -332,13 +502,60 @@ def render_config_view(
         if active_sec and active_sec in state.sections:
             label = "Default [*]" if active_sec == "*" else f"[{active_sec}]"
             imgui_mod.text(label)
-            _render_section_fields(imgui_mod, state, active_sec, state.sections[active_sec], read_only=read_only, ws=ws)
-    elif state.sections:
+            _render_section_fields(
+                imgui_mod,
+                state,
+                active_sec,
+                state.sections[active_sec],
+                read_only=read_only,
+                ws=ws,
+                all_presets=all_presets,
+                embed_presets=embed_presets,
+            )
+    else:
         for sec, items in state.sections.items():
             imgui_mod.text(f"[{sec}]")
-            _render_section_fields(imgui_mod, state, sec, items, read_only=read_only, ws=ws)
-    else:
-        imgui_mod.text(f"No sections in {target_path.name}.")
+            _render_section_fields(
+                imgui_mod,
+                state,
+                sec,
+                items,
+                read_only=read_only,
+                ws=ws,
+                all_presets=all_presets,
+                embed_presets=embed_presets,
+            )
+        if state.active_file == "tools.ini" and not read_only:
+            c_s, n_s = imgui_mod.input_text("New Section", state.new_section_name, 64)
+            if c_s:
+                state.new_section_name = n_s
+            imgui_mod.same_line()
+            if imgui_mod.button("+ Add Section") and state.new_section_name.strip():
+                sec_name = state.new_section_name.strip()
+                if sec_name not in state.sections:
+                    state.sections[sec_name] = {"command": "", "enabled": "true"}
+                state.new_section_name = ""
+
+    if state.unsaved_modal_open or state.pending_nav_view is not None:
+        state.unsaved_modal_open = True
+        imgui_mod.separator()
+        imgui_mod.text_colored((0.92, 0.72, 0.18, 1.0), "Unsaved Changes: Save, Discard, or Cancel?")
+        if imgui_mod.button("Save##modal"):
+            if _save_active_ini(state, runner, target_path):
+                _apply_pending_switch(state)
+            else:
+                state.unsaved_modal_open = False
+                state.pending_tab = None
+                state.pending_nav_view = None
+        imgui_mod.same_line()
+        if imgui_mod.button("Discard##modal"):
+            state.sections = _copy_sections(state.saved_sections)
+            _apply_pending_switch(state)
+        imgui_mod.same_line()
+        if imgui_mod.button("Cancel##modal"):
+            state.unsaved_modal_open = False
+            state.pending_tab = None
+            state.pending_nav_view = None
 
     imgui_mod.separator()
     if state.pending_future is not None:
