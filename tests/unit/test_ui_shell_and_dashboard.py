@@ -463,3 +463,49 @@ def test_apply_fonts_memory_ttf_and_merge_mode(tmp_path: Path) -> None:
     assert io.font_default is loaded.sans_font
     assert len(calls) == 3
     assert getattr(calls[1][2], "merge_mode", False) is True
+
+
+def test_idle_loop_controller_and_wake_ui() -> None:
+    from llama_mcp_gui.app import IdleLoopController, wake_ui
+
+    calls: list[str] = []
+
+    class _GlfwStub:
+        def poll_events(self) -> None:
+            calls.append("poll")
+
+        def wait_events_timeout(self, timeout: float) -> None:
+            calls.append(f"wait:{timeout}")
+
+        def post_empty_event(self) -> None:
+            calls.append("wake")
+
+    ctrl = IdleLoopController(idle_timeout_s=1.0, burst_frames=4)
+    glfw_stub = _GlfwStub()
+
+    # 4 burst frames use poll_events()
+    for _ in range(4):
+        assert ctrl.wait_or_poll(glfw_stub) is True
+    assert calls == ["poll", "poll", "poll", "poll"]
+    assert ctrl.burst_frames_remaining == 0
+
+    # Next frame is idle -> uses wait_events_timeout(1.0) and resets burst to 4
+    assert ctrl.wait_or_poll(glfw_stub) is False
+    assert calls[-1] == "wait:1.0"
+    assert ctrl.burst_frames_remaining == 4
+
+    # Stays active while runner_running or streaming
+    ctrl.burst_frames_remaining = 0
+    assert ctrl.is_active(runner_running=True) is True
+    assert ctrl.is_active(streaming=True) is True
+    assert "IDLE (<=1 Hz)" in ctrl.status_label()
+
+    # wake_ui posts empty event and handles RuntimeError safely
+    wake_ui(glfw_stub)
+    assert calls[-1] == "wake"
+
+    class _BrokenGlfw:
+        def post_empty_event(self) -> None:
+            raise RuntimeError("not initialized")
+
+    wake_ui(_BrokenGlfw())

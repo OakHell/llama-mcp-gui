@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from llama_mcp_gui import __version__
 from llama_mcp_gui.desktop_install import (
@@ -82,6 +85,98 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show the bottom-right Debug / Internals drawer toggle.",
     )
     return parser
+
+
+@dataclass
+class IdleLoopController:
+    """Event-driven render loop controller (<=1 Hz when idle, burst on input/wake)."""
+
+    idle_timeout_s: float = 1.0
+    burst_frames: int = 4
+    burst_frames_remaining: int = 4
+    last_frame_ts: float = field(default_factory=time.monotonic)
+    last_interval_s: float = 0.0
+
+    def trigger_burst(self) -> None:
+        """Reset burst counter so ImGui transitions settle immediately."""
+        self.burst_frames_remaining = self.burst_frames
+
+    def is_active(
+        self,
+        *,
+        runner_running: bool = False,
+        streaming: bool = False,
+        file_dialog_open: bool = False,
+    ) -> bool:
+        """Return True when the loop should poll at full frame rate."""
+        return self.burst_frames_remaining > 0 or runner_running or streaming or file_dialog_open
+
+    def wait_or_poll(
+        self,
+        glfw_mod: Any,
+        *,
+        runner_running: bool = False,
+        streaming: bool = False,
+        file_dialog_open: bool = False,
+    ) -> bool:
+        """Poll when active or block up to ``idle_timeout_s`` when idle."""
+        now = time.monotonic()
+        self.last_interval_s = max(0.0, now - self.last_frame_ts)
+        self.last_frame_ts = now
+
+        if self.is_active(
+            runner_running=runner_running,
+            streaming=streaming,
+            file_dialog_open=file_dialog_open,
+        ):
+            glfw_mod.poll_events()
+            if self.burst_frames_remaining > 0:
+                self.burst_frames_remaining -= 1
+            return True
+
+        if hasattr(glfw_mod, "wait_events_timeout"):
+            glfw_mod.wait_events_timeout(self.idle_timeout_s)
+        else:
+            glfw_mod.poll_events()
+        self.burst_frames_remaining = self.burst_frames
+        return False
+
+    def status_label(
+        self,
+        *,
+        runner_running: bool = False,
+        streaming: bool = False,
+        file_dialog_open: bool = False,
+    ) -> str:
+        """Return human-readable loop state and measured Hz for the debug drawer."""
+        mode = (
+            "ACTIVE"
+            if self.is_active(
+                runner_running=runner_running,
+                streaming=streaming,
+                file_dialog_open=file_dialog_open,
+            )
+            else "IDLE (<=1 Hz)"
+        )
+        hz = (1.0 / self.last_interval_s) if self.last_interval_s > 0.0 else 0.0
+        return f"{mode} | {self.last_interval_s * 1000.0:.1f}ms ({hz:.1f} Hz)"
+
+
+def wake_ui(glfw_mod: Any | None = None) -> None:
+    """Thread-safe GLFW empty event post to wake an idle render loop."""
+    target = glfw_mod
+    if target is None:
+        try:
+            import glfw as _glfw
+
+            target = _glfw
+        except ImportError:
+            return
+    if hasattr(target, "post_empty_event"):
+        try:
+            target.post_empty_event()
+        except (RuntimeError, OSError, AttributeError):
+            return
 
 
 def main(argv: Sequence[str] | None = None) -> int:

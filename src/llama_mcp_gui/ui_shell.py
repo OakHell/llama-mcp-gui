@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from llama_mcp_gui import __version__
+from llama_mcp_gui.app import IdleLoopController
 from llama_mcp_gui.bridge_client import (
     BridgeCommandRunner,
     BridgeHttpPoller,
@@ -243,6 +244,7 @@ def run_gui_loop(
             host_flags |= getattr(wf, flag_name, 0)
 
     frames = 0
+    loop_ctrl = IdleLoopController()
     try:
         while not glfw.window_should_close(window):
             if max_frames is not None and frames >= max_frames:
@@ -255,7 +257,15 @@ def run_gui_loop(
                 loaded_fonts = apply_fonts(imgui, fonts, scale=float(scale_x), base_size=loaded_font_size)
                 if hasattr(impl, "refresh_font_texture"):
                     impl.refresh_font_texture()
-            glfw.poll_events()
+            runner_running = bool(getattr(runner, "is_running", lambda: False)())
+            streaming = bool(getattr(chat_state, "is_streaming", False))
+            file_dialog_open = bool(config_state.browse_thread is not None and config_state.browse_thread.is_alive())
+            loop_ctrl.wait_or_poll(
+                glfw,
+                runner_running=runner_running,
+                streaming=streaming,
+                file_dialog_open=file_dialog_open,
+            )
             impl.new_frame()
             imgui.new_frame()
 
@@ -362,6 +372,9 @@ def run_gui_loop(
                         ws_path, ws_src = resolve_bridge_workspace_with_source(workspace)
                         imgui.text("Global Debug / Internals")
                         imgui.separator()
+                        imgui.text(
+                            f"Loop: {loop_ctrl.status_label(runner_running=runner_running, streaming=streaming, file_dialog_open=file_dialog_open)}"
+                        )
                         imgui.text(
                             f"Workspace: {ws_path} ({ws_src})  "
                             f"[bridge.ini={(ws_path / 'bridge.ini').is_file()}, "
