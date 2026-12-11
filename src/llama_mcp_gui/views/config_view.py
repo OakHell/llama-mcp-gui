@@ -28,43 +28,74 @@ SYSTEM_DERIVED_KEYS: frozenset[str] = frozenset(
 )
 VALID_MODALITIES: tuple[str, ...] = ("text", "image", "audio", "embedding")
 
-KNOWN_SCHEMA_KEYS: dict[str, tuple[str, ...]] = {
-    "bridge.ini": (
-        "host",
-        "port",
-        "residency",
-        "auto_spawn",
-        "models_max",
-        "sleep_idle_seconds",
-        "fallback_on_oom",
-        "embeddings_preset",
-        "max_tokens",
-        "timeout",
-    ),
-    "models.ini": (
-        "model",
-        "mmproj",
-        "lora",
-        "draft_model",
-        "ctx_size",
-        "n_gpu_layers",
-        "modalities_in",
-        "modalities_out",
-        "embeddings-preset",
-        "fallback-preset",
-        "system_prompt",
-    ),
-    "tools.ini": (
-        "command",
-        "args_template",
-        "description",
-        "schema",
-        "timeout_sec",
-        "max_output_bytes",
-        "enabled",
-        "allow_write",
-    ),
+SECTION_SCHEMA_KEYS: dict[str, dict[str, tuple[str, ...]]] = {
+    "bridge.ini": {
+        "bridge": (
+            "host",
+            "port",
+            "residency",
+            "auto_spawn",
+            "models_max",
+            "sleep_idle_seconds",
+            "fallback_on_oom",
+            "embeddings_preset",
+            "max_tokens",
+            "timeout",
+        ),
+    },
+    "models.ini": {
+        "*": (
+            "ctx_size",
+            "n_gpu_layers",
+            "threads",
+            "batch_size",
+            "flash_attn",
+            "cache_type_k",
+            "cache_type_v",
+            "modalities_in",
+            "modalities_out",
+            "embeddings-preset",
+            "fallback-preset",
+        ),
+        "__default__": (
+            "model",
+            "mmproj",
+            "lora",
+            "draft_model",
+            "ctx_size",
+            "n_gpu_layers",
+            "threads",
+            "batch_size",
+            "flash_attn",
+            "cache_type_k",
+            "cache_type_v",
+            "fallback-preset",
+            "embeddings-preset",
+            "modalities_in",
+            "modalities_out",
+            "system_prompt",
+            "show_thinking",
+            "extra_args",
+        ),
+    },
+    "tools.ini": {
+        "__default__": (
+            "command",
+            "args_template",
+            "description",
+            "schema",
+            "timeout_sec",
+            "max_output_bytes",
+            "enabled",
+            "allow_write",
+        ),
+    },
 }
+
+
+def _schema_keys_for(active_file: str, section: str) -> tuple[str, ...]:
+    file_map = SECTION_SCHEMA_KEYS.get(active_file, {})
+    return file_map.get(section, file_map.get("__default__", ()))
 
 EXAMPLE_TOOLS_INI: dict[str, dict[str, str]] = {
     "tool:git_status": {
@@ -93,8 +124,9 @@ class ConfigViewState:
     adding_preset: bool = False
     new_preset_name: str = ""
     new_section_name: str = ""
-    add_key_by_section: dict[tuple[str, str], str] = field(default_factory=dict)
-    add_val_by_section: dict[tuple[str, str], str] = field(default_factory=dict)
+    add_selected_schema: dict[str, str] = field(default_factory=dict)
+    add_custom_key: dict[str, str] = field(default_factory=dict)
+    add_val: dict[str, str] = field(default_factory=dict)
     pending_tab: str | None = None
     pending_nav_view: str | None = None
     resolved_nav_view: str | None = None
@@ -349,37 +381,53 @@ def _render_add_setting_bar(
     items: dict[str, str],
 ) -> None:
     """Render per-section isolated + Add Setting bar (guided-only for bridge.ini)."""
-    buf_key = (state.active_file, section)
-    cur_key = state.add_key_by_section.get(buf_key, "")
-    cur_val = state.add_val_by_section.get(buf_key, "")
-    avail_keys = [k for k in KNOWN_SCHEMA_KEYS.get(state.active_file, ()) if k not in items]
+    slot = f"{state.active_file}::{section}"
+    avail_keys = [k for k in _schema_keys_for(state.active_file, section) if k not in items]
 
     if state.active_file == "bridge.ini":
         if not avail_keys:
             imgui_mod.text("All bridge.ini keys configured")
             return
-        _set_responsive_width(imgui_mod, 0.35)
-        ck, nk = _render_combo(imgui_mod, f"##add_key_{state.active_file}_{section}", cur_key or avail_keys[0], avail_keys)
-        selected_key = nk if ck else (cur_key if cur_key in avail_keys else avail_keys[0])
-        state.add_key_by_section[buf_key] = selected_key
+        options = avail_keys
     else:
-        _set_responsive_width(imgui_mod, 0.35)
-        ck, nk = imgui_mod.input_text(f"##add_key_{state.active_file}_{section}", cur_key, 64)
-        if ck:
-            state.add_key_by_section[buf_key] = nk
-        selected_key = state.add_key_by_section.get(buf_key, "")
+        options = [*avail_keys, "Custom key..."]
+
+    cur_schema = state.add_selected_schema.get(slot, "")
+    if cur_schema not in options:
+        cur_schema = options[0]
+        state.add_selected_schema[slot] = cur_schema
+
+    _set_responsive_width(imgui_mod, 0.35)
+    ck, nk = _render_combo(imgui_mod, f"##schema_combo_{slot}", cur_schema, options)
+    if ck:
+        state.add_selected_schema[slot] = nk
+        cur_schema = nk
+
+    if cur_schema == "Custom key...":
+        imgui_mod.same_line()
+        _set_responsive_width(imgui_mod, 0.25)
+        cck, nck = imgui_mod.input_text(f"##custom_key_{slot}", state.add_custom_key.get(slot, ""), 64)
+        if cck:
+            state.add_custom_key[slot] = nck
 
     imgui_mod.same_line()
-    _set_responsive_width(imgui_mod, 0.45)
-    cv, nv = imgui_mod.input_text(f"##add_val_{state.active_file}_{section}", cur_val, 128)
+    _set_responsive_width(imgui_mod, 0.35)
+    cv, nv = imgui_mod.input_text(f"##add_val_{slot}", state.add_val.get(slot, ""), 128)
     if cv:
-        state.add_val_by_section[buf_key] = nv
+        state.add_val[slot] = nv
 
     imgui_mod.same_line()
-    if imgui_mod.button(f"Add##add_btn_{state.active_file}_{section}") and selected_key.strip():
-        items[selected_key.strip()] = state.add_val_by_section.get(buf_key, "")
-        state.add_key_by_section[buf_key] = ""
-        state.add_val_by_section[buf_key] = ""
+    if imgui_mod.button(f"Add##add_btn_{slot}"):
+        effective_key = (
+            state.add_custom_key.get(slot, "").strip()
+            if cur_schema == "Custom key..."
+            else cur_schema.strip()
+        )
+        if effective_key:
+            items[effective_key] = state.add_val.get(slot, "")
+            state.add_custom_key[slot] = ""
+            state.add_val[slot] = ""
+            state.add_selected_schema[slot] = ""
 
 
 def _render_section_fields(
@@ -453,15 +501,19 @@ def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_on
             state.adding_preset = not state.adding_preset
 
         if state.adding_preset:
-            changed_name, new_name = imgui_mod.input_text("##new_preset_name", state.new_preset_name, 64)
+            changed_name, new_name = imgui_mod.input_text("##new_preset_input", state.new_preset_name, 64)
             if changed_name:
                 state.new_preset_name = new_name
             imgui_mod.same_line()
             if imgui_mod.button("Create##create_preset"):
                 sec_name = state.new_preset_name.strip()
                 if sec_name and sec_name not in state.sections:
-                    state.sections[sec_name] = {"model": "", "modalities_in": "text", "modalities_out": "text"}
+                    state.sections[sec_name] = {"model": ""}
                     state.selected_preset = sec_name
+                state.new_preset_name = ""
+                state.adding_preset = False
+            imgui_mod.same_line()
+            if imgui_mod.button("Cancel##cancel_preset"):
                 state.new_preset_name = ""
                 state.adding_preset = False
 

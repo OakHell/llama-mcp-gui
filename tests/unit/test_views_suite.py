@@ -382,7 +382,7 @@ def test_config_view_interactive_ini_editing_and_undo(
             return True
 
         def selectable(self, label: str, _selected: bool) -> bool:
-            return label == "stingy"
+            return label in {"stingy", "Custom key..."}
 
         def end_combo(self) -> None:
             return None
@@ -402,11 +402,11 @@ def test_config_view_interactive_ini_editing_and_undo(
         def input_text(self, label: str, val: str, _buf: int) -> tuple[bool, str]:
             if label.startswith("host"):
                 return True, "0.0.0.0"
-            if label == "##new_preset_name":
+            if label == "##new_preset_input":
                 return True, "reasoner"
             if label == "New Section":
                 return True, "tool:grep"
-            if label.startswith("##add_key_"):
+            if label.startswith("##custom_key_"):
                 return True, "custom_flag"
             if label.startswith("##add_val_"):
                 return True, "1"
@@ -476,7 +476,7 @@ def test_config_view_interactive_ini_editing_and_undo(
     assert "tool:git_status" in state.sections
     render_config_view(_InteractiveImgui(clicked_buttons={"+ Add Section"}), poller, runner, state)
     assert "tool:grep" in state.sections
-    render_config_view(_InteractiveImgui(clicked_buttons={"Add##add_btn_tools.ini_tool:grep"}), poller, runner, state)
+    render_config_view(_InteractiveImgui(clicked_buttons={"Add##add_btn_tools.ini::tool:grep"}), poller, runner, state)
     assert state.sections["tool:grep"]["custom_flag"] == "1"
 
 
