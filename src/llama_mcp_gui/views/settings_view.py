@@ -18,7 +18,6 @@ from llama_mcp_gui.theme import (
     parse_hex_color,
     save_ui_preferences,
 )
-from llama_mcp_gui.views.config_view import ConfigViewState, render_config_view
 
 
 @dataclass
@@ -31,13 +30,10 @@ class SettingsViewState:
     preview_accent_rgb: RgbTuple | None = None
     desktop_status: str = ""
     fonts: dict[str, Path | None] | None = None
-    config_state: ConfigViewState | None = None
 
     def __post_init__(self) -> None:
         if not self.hex_input:
             self.hex_input = format_hex_color(self.prefs.accent_rgb)
-        if self.config_state is None:
-            self.config_state = ConfigViewState()
 
 
 def _active_button(imgui_mod: Any, label: str, active: bool, accent_rgb: RgbTuple) -> bool:
@@ -157,7 +153,3 @@ def render_settings_view(
         if state.desktop_status:
             imgui_mod.text(state.desktop_status)
     imgui_mod.end_child()
-
-    # Card 3: Runtime Configuration
-    if state.config_state is not None:
-        render_config_view(imgui_mod, poller, runner, state.config_state)

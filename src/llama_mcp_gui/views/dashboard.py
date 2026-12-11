@@ -94,6 +94,10 @@ def render_dashboard(
     if imgui_mod.button("Install Desktop Entry"):
         _dispatch(state, runner, "Install Desktop Entry", "llama-mcp-gui", ["--install-desktop", "--json"])
 
+    imgui_mod.same_line()
+    if imgui_mod.button("Run Doctor"):
+        _dispatch(state, runner, "Run Doctor", "llama-mcp-install", ["--doctor"])
+
     if state.pending_future is not None:
         imgui_mod.text(f"Running: {state.last_command_label}...")
     elif state.last_result is not None:

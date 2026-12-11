@@ -24,12 +24,13 @@ from llama_mcp_gui.theme import (
     load_ui_preferences,
 )
 from llama_mcp_gui.views.chat_view import ChatViewState, render_chat_view
+from llama_mcp_gui.views.config_view import ConfigViewState, render_config_view
 from llama_mcp_gui.views.dashboard import DashboardState, render_dashboard
 from llama_mcp_gui.views.enterprise_view import EnterpriseViewState, render_enterprise_view
 from llama_mcp_gui.views.models_view import ModelsViewState, render_models_view
 from llama_mcp_gui.views.settings_view import SettingsViewState, render_settings_view
 
-NAV_VIEWS = ("Chat", "Models", "Dashboard", "Enterprise", "Settings")
+NAV_VIEWS = ("Chat", "Models", "Config", "Dashboard", "Enterprise", "Settings")
 
 
 def _load_single_font(font_atlas: Any, path: Any, px: float, cfg: Any = None) -> Any:
@@ -207,6 +208,7 @@ def run_gui_loop(
     dashboard_state = DashboardState()
     chat_state = ChatViewState()
     models_state = ModelsViewState()
+    config_state = ConfigViewState()
     enterprise_state = EnterpriseViewState()
     settings_state = SettingsViewState(prefs=prefs, fonts=fonts)
 
@@ -324,6 +326,8 @@ def run_gui_loop(
                         render_dashboard(imgui, poller, runner, dashboard_state)
                     elif active_view == "Models":
                         render_models_view(imgui, runner, models_state)
+                    elif active_view == "Config":
+                        render_config_view(imgui, poller, runner, config_state)
                     elif active_view == "Enterprise":
                         render_enterprise_view(imgui, poller, runner, enterprise_state)
                     else:

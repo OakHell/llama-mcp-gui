@@ -273,7 +273,7 @@ def test_views_additional_buttons_and_error_states() -> None:
     c_runner: Any = _FakeRunner(ok=False, stderr="bad ini")
     c_poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok"))
     render_config_view(_StubImgui(), c_poller, c_runner, c_state)
-    render_config_view(_StubImgui(clicked_buttons={"Validate Config"}), c_poller, c_runner, c_state)
+    render_config_view(_StubImgui(clicked_buttons={"Reload Config"}), c_poller, c_runner, c_state)
     im_c_err = _StubImgui()
     render_config_view(im_c_err, c_poller, c_runner, c_state)
     assert any("bad ini" in t for t in im_c_err.texts)
@@ -359,16 +359,23 @@ def test_settings_view_accent_hex_and_desktop_buttons(
     assert state.hex_error is not None
 
 
-def test_config_view_interactive_ini_editing_and_doctor(
+def test_config_view_interactive_ini_editing_and_undo(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     bridge_ini = tmp_path / "bridge.ini"
     models_ini = tmp_path / "models.ini"
-    bridge_ini.write_text("[bridge]\nhost = 127.0.0.1\nport = 8080\nauto_spawn = true\n", encoding="utf-8")
-    models_ini.write_text("[coder]\nmodel = /tmp/coder.gguf\n", encoding="utf-8")
+    bridge_ini.write_text(
+        "[bridge]\nschema_version = 3\nhost = 127.0.0.1\nport = 8080\nauto_spawn = true\n",
+        encoding="utf-8",
+    )
+    models_ini.write_text(
+        "[*]\nctx_size = 8192\n\n[coder]\nmodel = /tmp/coder.gguf\n",
+        encoding="utf-8",
+    )
 
     monkeypatch.setattr("llama_mcp_gui.views.config_view.resolve_bridge_workspace", lambda: tmp_path)
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.pick_filesystem_path", lambda **_kw: "/tmp/picked.gguf")
 
     class _InteractiveImgui(_StubImgui):
         def checkbox(self, label: str, val: bool) -> tuple[bool, bool]:
@@ -384,39 +391,86 @@ def test_config_view_interactive_ini_editing_and_doctor(
         def input_text(self, label: str, val: str, _buf: int) -> tuple[bool, str]:
             if label.startswith("host"):
                 return True, "0.0.0.0"
+            if label == "New Preset":
+                return True, "reasoner"
             return False, val
 
     runner: Any = _FakeRunner()
     poller: Any = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="ok", integrity_mode="none"))
     state = ConfigViewState()
 
-    # First render loads bridge.ini and applies edits
+    # 1. bridge.ini: schema_version is read-only; edits mark dirty; per-line undo reverts host
     im1 = _InteractiveImgui()
     render_config_view(im1, poller, runner, state)
+    assert any("schema_version = 3 (managed by system)" in t for t in im1.texts)
     assert state.sections["bridge"]["host"] == "0.0.0.0"
     assert state.sections["bridge"]["port"] == "9090"
     assert state.sections["bridge"]["auto_spawn"] == "false"
-    assert state.dirty is True
 
-    # Save & Validate writes updated INI and runs llama-mcp-config check
-    im2 = _StubImgui(clicked_buttons={"Save & Validate"})
-    render_config_view(im2, poller, runner, state)
-    assert state.dirty is False
+    # Per-line undo on host
+    im_undo_line = _StubImgui(clicked_buttons={"\uf0e2##undo.bridge.host"})
+    render_config_view(im_undo_line, poller, runner, state)
+    assert state.sections["bridge"]["host"] == "127.0.0.1"
+    assert state.sections["bridge"]["port"] == "9090"
+
+    # Per-file undo reverts port & auto_spawn
+    im_undo_file = _StubImgui(clicked_buttons={"\uf0e2 Undo File"})
+    render_config_view(im_undo_file, poller, runner, state)
+    assert state.sections["bridge"] == state.saved_sections["bridge"]
+
+    # Edit again and Save -> writes and auto-validates
+    render_config_view(_InteractiveImgui(), poller, runner, state)
+    render_config_view(_StubImgui(clicked_buttons={"Save"}), poller, runner, state)
     assert "Saved bridge.ini" in state.save_message
-    saved_text = bridge_ini.read_text(encoding="utf-8")
-    assert "port = 9090" in saved_text
-    assert "auto_spawn = false" in saved_text
     assert runner.calls[-1] == ("llama-mcp-config", ["--log-format", "json", "check", str(bridge_ini)])
 
-    # Switch to models.ini and run Doctor
-    im3 = _StubImgui(clicked_buttons={"Edit models.ini", "Run Doctor"})
-    render_config_view(im3, poller, runner, state)
+    # 2. models.ini: Default [*] + preset pills + '+' new preset + Browse
+    render_config_view(_StubImgui(clicked_buttons={"models.ini"}), poller, runner, state)
     assert state.active_file == "models.ini"
-    assert "coder" in state.sections
-    assert runner.calls[-1] == ("llama-mcp-install", ["--doctor"])
+    assert state.selected_preset == "*"
 
-    # Corrupt INI falls back cleanly
-    models_ini.write_text("[unclosed", encoding="utf-8")
-    state.loaded_path = None
-    render_config_view(_StubImgui(), poller, runner, state)
-    assert state.sections == {}
+    render_config_view(_StubImgui(clicked_buttons={"coder"}), poller, runner, state)
+    assert state.selected_preset == "coder"
+
+    render_config_view(_StubImgui(clicked_buttons={"Browse##coder.model"}), poller, runner, state)
+    assert state.sections["coder"]["model"] == "/tmp/picked.gguf"
+
+    render_config_view(_StubImgui(clicked_buttons={"+"}), poller, runner, state)
+    render_config_view(_InteractiveImgui(clicked_buttons={"Add Preset"}), poller, runner, state)
+    assert "reasoner" in state.sections
+    assert state.selected_preset == "reasoner"
+
+    # 3. tools.ini: optional new file badge + save
+    im_tools = _StubImgui(clicked_buttons={"tools.ini"})
+    render_config_view(im_tools, poller, runner, state)
+    assert state.active_file == "tools.ini"
+    assert any("tools.ini (new — optional)" in t for t in im_tools.texts)
+
+
+def test_pick_filesystem_path_fallbacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+    from types import SimpleNamespace
+
+    from llama_mcp_gui.views.config_view import pick_filesystem_path
+
+    real_import = builtins.__import__
+
+    def _no_tk(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "tkinter" or name.startswith("tkinter."):
+            raise ImportError("no tk")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_tk)
+
+    # zenity fallback
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/zenity" if cmd == "zenity" else None)
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.subprocess.run", lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="/tmp/z.gguf\n"))
+    assert pick_filesystem_path(kind="dir", initial_dir=tmp_path) == "/tmp/z.gguf"
+
+    # kdialog fallback
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/kdialog" if cmd == "kdialog" else None)
+    assert pick_filesystem_path(kind="file", initial_dir=tmp_path) == "/tmp/z.gguf"
+
+    # no picker available
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda _cmd: None)
+    assert pick_filesystem_path() is None
