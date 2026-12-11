@@ -327,6 +327,9 @@ def test_settings_view_accent_hex_and_desktop_buttons(
         def pop_style_color(self, _count: int = 1) -> None:
             return None
 
+        def checkbox(self, _label: str, value: bool) -> tuple[bool, bool]:
+            return (True, not value)
+
         def style_colors_dark(self) -> None:
             return None
 

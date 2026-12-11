@@ -39,6 +39,10 @@ dev = ["ruff", "mypy", "pytest", "pytest-cov"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llama_mcp_gui"]
+artifacts = [
+    "src/llama_mcp_gui/assets/fonts/*.ttf",
+    "src/llama_mcp_gui/assets/fonts/LICENSE-OFL.txt",
+]
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/llama_mcp_gui/data/gui-integration-schema.json" = "llama_mcp_gui/data/gui-integration-schema.json"

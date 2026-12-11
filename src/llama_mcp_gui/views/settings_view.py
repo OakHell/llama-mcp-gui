@@ -115,10 +115,6 @@ def render_settings_view(
             imgui_mod.text_colored((0.90, 0.35, 0.35, 1.0), state.hex_error)
 
         if state.fonts is not None:
-            mono = state.fonts.get("mono")
-            ui_font = state.fonts.get("ui")
-            imgui_mod.text(f"UI Font: {ui_font or 'ImGui Default'}")
-            imgui_mod.text(f"Mono Font: {mono or 'ImGui Default'}")
             if _active_button(imgui_mod, "System Sans", state.prefs.font_choice == "sans", effective_rgb):
                 state.prefs.font_choice = "sans"
                 save_ui_preferences(state.prefs)
@@ -137,6 +133,11 @@ def render_settings_view(
                 ):
                     state.prefs.font_size_preset = preset_name
                     state.prefs.font_size = FONT_SIZE_PRESETS[preset_name]
+                    save_ui_preferences(state.prefs)
+            if hasattr(imgui_mod, "checkbox"):
+                changed_lig, new_lig = imgui_mod.checkbox("Enable Ligatures", state.prefs.ligatures)
+                if changed_lig:
+                    state.prefs.ligatures = bool(new_lig)
                     save_ui_preferences(state.prefs)
     imgui_mod.end_child()
 

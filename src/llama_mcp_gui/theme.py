@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.resources
 import json
 import os
 import shutil
@@ -78,6 +79,7 @@ class UiPreferences:
     font_choice: str = "sans"  # "sans" or "mono"
     font_size_preset: str = DEFAULT_FONT_SIZE_PRESET
     font_size: float = DEFAULT_FONT_SIZE
+    ligatures: bool = True
 
 
 def parse_hex_color(value: str) -> RgbTuple:
@@ -188,12 +190,14 @@ def load_ui_preferences(
         num_size = float(raw_size) if isinstance(raw_size, (int, float)) else DEFAULT_FONT_SIZE
         font_size_preset = min(FONT_SIZE_PRESETS, key=lambda k: abs(FONT_SIZE_PRESETS[k] - num_size))
         font_size = FONT_SIZE_PRESETS[font_size_preset]
+    ligatures = bool(data.get("ligatures", True))
     return UiPreferences(
         accent_name=name,
         accent_rgb=rgb,
         font_choice=font_choice,
         font_size_preset=font_size_preset,
         font_size=font_size,
+        ligatures=ligatures,
     )
 
 
@@ -212,6 +216,7 @@ def save_ui_preferences(
         "accent_rgb": [round(prefs.accent_rgb[0], 4), round(prefs.accent_rgb[1], 4), round(prefs.accent_rgb[2], 4)],
         "font_choice": prefs.font_choice,
         "font_size_preset": prefs.font_size_preset if prefs.font_size_preset in FONT_SIZE_PRESETS else DEFAULT_FONT_SIZE_PRESET,
+        "ligatures": prefs.ligatures,
     }
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path
@@ -241,12 +246,27 @@ def _fc_match_font(pattern: str) -> Path | None:
     return None
 
 
+def bundled_font_paths() -> dict[str, Path | None]:
+    """Return paths to the bundled TTF fonts in ``llama_mcp_gui.assets.fonts``."""
+    try:
+        root = importlib.resources.files("llama_mcp_gui.assets.fonts")
+        mono_lig = Path(str(root.joinpath("JetBrainsMonoNerdFont-Regular.ttf")))
+        mono_nl = Path(str(root.joinpath("JetBrainsMonoNLNerdFont-Regular.ttf")))
+        return {
+            "bundled_mono": mono_lig if mono_lig.is_file() else None,
+            "bundled_mono_nl": mono_nl if mono_nl.is_file() else None,
+        }
+    except (ModuleNotFoundError, OSError):  # pragma: no cover
+        return {"bundled_mono": None, "bundled_mono_nl": None}
+
+
 def discover_fonts(
     *,
     platform: str | None = None,
     home: Path | None = None,
+    ligatures: bool = True,
 ) -> dict[str, Path | None]:
-    """Discover JetBrains Mono and a clean system UI sans font across Linux/FreeBSD/macOS/Windows."""
+    """Discover JetBrainsMono Nerd Font (ligature/NL) and clean system UI sans font."""
     plat = (platform if platform is not None else sys.platform).lower()
     resolved_home = home if home is not None else Path.home()
 
@@ -301,11 +321,25 @@ def discover_fonts(
     if found_mono is None:
         found_mono = _fc_match_font("JetBrains Mono")
     if found_nerd is None:
-        found_nerd = _fc_match_font("JetBrainsMono Nerd Font")
+        cand_nerd = _fc_match_font("JetBrainsMono Nerd Font")
+        if cand_nerd is not None and any(tok in cand_nerd.stem.lower() for tok in ("nerd", "symbols")):
+            found_nerd = cand_nerd
     if found_ui is None:
         found_ui = _fc_match_font("sans")
 
-    return {"mono": found_mono, "ui": found_ui, "nerd": found_nerd}
+    bundled = bundled_font_paths()
+    preferred_bundled = (
+        (bundled["bundled_mono"] or bundled["bundled_mono_nl"])
+        if ligatures
+        else (bundled["bundled_mono_nl"] or bundled["bundled_mono"])
+    )
+    return {
+        "mono": preferred_bundled or found_mono,
+        "ui": found_ui,
+        "nerd": preferred_bundled or found_nerd,
+        "bundled_mono": bundled["bundled_mono"],
+        "bundled_mono_nl": bundled["bundled_mono_nl"],
+    }
 
 
 def apply_modern_theme(

@@ -140,6 +140,9 @@ class _FakeImgui:
     def pop_font(self) -> None:
         return None
 
+    def checkbox(self, _label: str, value: bool) -> tuple[bool, bool]:
+        return (True, not value)
+
     def end(self) -> None:
         return None
 
@@ -353,7 +356,7 @@ def test_app_main_passes_gui_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("llama_mcp_gui.ui_shell.launch_gui", lambda **kw: captured.append(kw) or 0)
     rc = app.main(["--no-register-desktop", "--bridge-url", "http://127.0.0.1:9999", "--workspace", "/tmp/w", "--poll-interval", "5.0"])
     assert rc == 0
-    assert captured == [{"bridge_url": "http://127.0.0.1:9999", "workspace": "/tmp/w", "poll_interval": 5.0}]
+    assert captured == [{"bridge_url": "http://127.0.0.1:9999", "workspace": "/tmp/w", "poll_interval": 5.0, "debug": False}]
 
 
 def test_gui_loop_menu_actions_and_placeholder_view(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -368,7 +371,7 @@ def test_gui_loop_menu_actions_and_placeholder_view(monkeypatch: pytest.MonkeyPa
         imgui_mod=fake_imgui,
         gl_mod=_FakeGl(),
         renderer_cls=_FakeRenderer,
-        max_frames=1,
+        max_frames=2,
     )
     assert rc == 0
     assert any("Interactive Chat" in t for t in fake_imgui.texts)
@@ -387,7 +390,7 @@ def test_gui_loop_cli_drawer_toggle_and_settings(monkeypatch: pytest.MonkeyPatch
         imgui_mod=fake_imgui,
         gl_mod=_FakeGl(),
         renderer_cls=_FakeRenderer,
-        max_frames=1,
+        max_frames=2,
     )
     assert rc == 0
     assert any("Appearance & Colour Theme" in t for t in fake_imgui.texts)
@@ -426,7 +429,7 @@ def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:
             timestamp=2.0,
         )
     )
-    im = _FakeImgui(clicked_buttons={"Copy Output", "Clear"})
+    im = _FakeImgui(clicked_buttons={"Copy All", "Clear"})
     _render_cli_drawer(im, runner, mono_font=object())
     runner.close()
     assert any("llama-mcp-models list" in t for t in im.texts)

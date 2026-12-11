@@ -76,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=2.0,
         help="HTTP health polling interval in seconds.",
     )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Show the bottom-right Debug / Internals drawer toggle.",
+    )
     return parser
 
 
@@ -122,6 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         bridge_url=args.bridge_url,
         workspace=args.workspace,
         poll_interval=args.poll_interval,
+        debug=args.debug,
     )
 
 

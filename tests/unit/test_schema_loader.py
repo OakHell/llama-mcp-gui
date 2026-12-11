@@ -76,4 +76,4 @@ def test_app_default_launches_gui(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     rc = app.main(["--no-register-desktop"])
     assert rc == 0
-    assert called == [{"bridge_url": "http://127.0.0.1:8080", "workspace": None, "poll_interval": 2.0}]
+    assert called == [{"bridge_url": "http://127.0.0.1:8080", "workspace": None, "poll_interval": 2.0, "debug": False}]

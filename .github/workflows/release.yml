@@ -30,6 +30,9 @@ jobs:
       - name: Setup UV
         uses: astral-sh/setup-uv@v7
 
+      - name: Fetch OFL wheel fonts
+        run: uv run python scripts/fetch_wheel_fonts.py
+
       - name: Build wheel and sdist
         run: uv build
 

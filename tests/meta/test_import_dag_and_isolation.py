@@ -82,3 +82,14 @@ def test_headless_modules_do_not_import_numpy(module_name: str) -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_no_ttf_files_tracked_in_git() -> None:
+    proc = subprocess.run(
+        ["git", "ls-files", "*.ttf"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert proc.stdout.strip() == "", f"Tracked .ttf files found: {proc.stdout}"

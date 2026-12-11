@@ -96,16 +96,27 @@ def _render_cli_drawer(
     runner: BridgeCommandRunner,
     mono_font: Any = None,
     font_size: float = 0.0,
+    cached_state: dict[str, Any] | None = None,
 ) -> None:
     if imgui.begin_child("cli_terminal_drawer", size=(0.0, 220.0), child_flags=imgui.ChildFlags.BORDERS):
-        log_text = _format_cli_log(runner)
+        entries = runner.history(limit=50)
+        count = len(entries)
+        if cached_state is not None and cached_state.get("count") == count and "text" in cached_state:
+            log_text = str(cached_state["text"])
+        else:
+            log_text = _format_cli_log(runner)
+            if cached_state is not None:
+                cached_state["count"] = count
+                cached_state["text"] = log_text
         imgui.text("CLI Terminal Drawer (llama-mcp-* command log)")
         imgui.same_line()
-        if imgui.button("Copy Output") and hasattr(imgui, "set_clipboard_text"):
+        if imgui.button("Copy All") and hasattr(imgui, "set_clipboard_text"):
             imgui.set_clipboard_text(log_text)
         imgui.same_line()
         if imgui.button("Clear"):
             runner.clear_history()
+            if cached_state is not None:
+                cached_state["count"] = -1
         imgui.separator()
 
         if mono_font is not None and hasattr(imgui, "push_font"):
@@ -122,6 +133,7 @@ def run_gui_loop(
     bridge_url: str = "http://127.0.0.1:8080",
     workspace: str | None = None,
     poll_interval: float = 2.0,
+    debug: bool = False,
     glfw_mod: Any | None = None,
     imgui_mod: Any | None = None,
     gl_mod: Any | None = None,
@@ -175,7 +187,8 @@ def run_gui_loop(
 
     scale_x, _scale_y = glfw.get_window_content_scale(window)
     prefs = load_ui_preferences()
-    fonts = discover_fonts()
+    loaded_ligatures = prefs.ligatures
+    fonts = discover_fonts(ligatures=loaded_ligatures)
     loaded_font_size = prefs.font_size
     loaded_fonts = apply_fonts(imgui, fonts, scale=float(scale_x), base_size=loaded_font_size)
     apply_modern_theme(imgui, accent_rgb=prefs.accent_rgb, scale=float(scale_x))
@@ -198,6 +211,8 @@ def run_gui_loop(
     active_view = "Chat"
     poller_enabled = True
     cli_drawer_open = False
+    debug_drawer_open = False
+    cli_log_cache: dict[str, Any] = {"count": -1, "text": ""}
     stop_event = threading.Event()
 
     def _poll_worker() -> None:
@@ -228,8 +243,11 @@ def run_gui_loop(
         while not glfw.window_should_close(window):
             if max_frames is not None and frames >= max_frames:
                 break
-            if prefs.font_size != loaded_font_size:
+            if prefs.font_size != loaded_font_size or prefs.ligatures != loaded_ligatures:
                 loaded_font_size = prefs.font_size
+                loaded_ligatures = prefs.ligatures
+                fonts = discover_fonts(ligatures=loaded_ligatures)
+                settings_state.fonts = fonts
                 loaded_fonts = apply_fonts(imgui, fonts, scale=float(scale_x), base_size=loaded_font_size)
                 if hasattr(impl, "refresh_font_texture"):
                     impl.refresh_font_texture()
@@ -256,7 +274,7 @@ def run_gui_loop(
                 imgui.push_font(active_font, scaled_size)
 
             if imgui.begin("##llama_mcp_host", flags=host_flags):
-                footer_h = 256.0 if cli_drawer_open else 34.0
+                footer_h = 34.0 + (224.0 if cli_drawer_open else 0.0) + (144.0 if (debug and debug_drawer_open) else 0.0)
                 # 1. Left Navigation Rail (220px fixed width)
                 if imgui.begin_child("nav_rail", size=(220.0, -footer_h), child_flags=imgui.ChildFlags.BORDERS):
                     imgui.text(f"Llama MCP GUI v{__version__}")
@@ -319,7 +337,23 @@ def run_gui_loop(
                 imgui.end_child()
 
                 if cli_drawer_open:
-                    _render_cli_drawer(imgui, runner, mono_font=loaded_fonts.mono_font, font_size=scaled_size)
+                    _render_cli_drawer(
+                        imgui,
+                        runner,
+                        mono_font=loaded_fonts.mono_font,
+                        font_size=scaled_size,
+                        cached_state=cli_log_cache,
+                    )
+
+                if debug and debug_drawer_open:
+                    if imgui.begin_child("debug_drawer", size=(0.0, 140.0), child_flags=imgui.ChildFlags.BORDERS):
+                        imgui.text("Global Debug / Internals")
+                        imgui.separator()
+                        imgui.text(f"UI Font: {fonts.get('ui') or 'ImGui Default'}")
+                        imgui.text(f"Mono Font: {fonts.get('mono') or 'ImGui Default'}")
+                        imgui.text(f"Nerd Font: {fonts.get('nerd') or 'None'}")
+                        imgui.text(f"Bridge Mode: {snap.mode}  |  URL: {effective_url}")
+                    imgui.end_child()
 
                 # 3. Slim Bottom Status Bar
                 imgui.separator()
@@ -328,6 +362,10 @@ def run_gui_loop(
                 cmd_count = len(runner.history())
                 if imgui.button(f">_ Terminal ({cmd_count} commands) [Ctrl+`]"):
                     cli_drawer_open = not cli_drawer_open
+                if debug:
+                    imgui.same_line()
+                    if imgui.button("Debug"):
+                        debug_drawer_open = not debug_drawer_open
             imgui.end()
 
             if pushed_font and hasattr(imgui, "pop_font"):
@@ -361,10 +399,12 @@ def launch_gui(
     bridge_url: str = "http://127.0.0.1:8080",
     workspace: str | None = None,
     poll_interval: float = 2.0,
+    debug: bool = False,
 ) -> int:
     """Launch the desktop GUI."""
     return run_gui_loop(
         bridge_url=bridge_url,
         workspace=workspace,
         poll_interval=poll_interval,
+        debug=debug,
     )

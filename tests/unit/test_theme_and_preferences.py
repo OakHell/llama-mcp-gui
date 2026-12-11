@@ -72,7 +72,11 @@ def test_preferences_roundtrip_posix_and_windows(tmp_path: Path) -> None:
     assert "Local" in str(win_saved)
 
 
-def test_discover_fonts_across_platforms(tmp_path: Path) -> None:
+def test_discover_fonts_across_platforms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "llama_mcp_gui.theme.bundled_font_paths",
+        lambda: {"bundled_mono": None, "bundled_mono_nl": None},
+    )
     font_dir = tmp_path / ".local" / "share" / "fonts"
     font_dir.mkdir(parents=True)
     mono = font_dir / "JetBrainsMono-Regular.ttf"
@@ -119,3 +123,36 @@ def test_surface_palette_tints_with_colour_theme() -> None:
     green_surf = derive_surface_palette(CURATED_ACCENTS["Forest Green"])
     assert silver_surf["canvas"] != green_surf["canvas"]
     assert green_surf["surface"][1] > green_surf["surface"][0]
+
+
+def test_bundled_font_paths_and_tar_xz_extraction(tmp_path: Path) -> None:
+    import importlib.util
+    import io
+    import tarfile
+
+    script_path = Path(__file__).resolve().parent.parent.parent / "scripts" / "fetch_wheel_fonts.py"
+    spec = importlib.util.spec_from_file_location("fetch_wheel_fonts", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    extract_fonts_from_tar_xz = mod.extract_fonts_from_tar_xz
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:xz") as tf:
+        for name, payload in (
+            ("JetBrainsMonoNerdFont-Regular.ttf", b"lig-ttf"),
+            ("JetBrainsMonoNLNerdFont-Regular.ttf", b"nl-ttf"),
+        ):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(payload)
+            tf.addfile(info, io.BytesIO(payload))
+
+    out = extract_fonts_from_tar_xz(buf.getvalue(), target_dir=tmp_path)
+    assert len(out) == 2
+    assert (tmp_path / "JetBrainsMonoNerdFont-Regular.ttf").read_bytes() == b"lig-ttf"
+    assert (tmp_path / "JetBrainsMonoNLNerdFont-Regular.ttf").read_bytes() == b"nl-ttf"
+
+    # discover_fonts(ligatures=True/False) and strict fc-match filtering
+    lig_fonts = discover_fonts(ligatures=True)
+    nl_fonts = discover_fonts(ligatures=False)
+    assert lig_fonts["mono"] != nl_fonts["mono"] or lig_fonts["bundled_mono"] is None

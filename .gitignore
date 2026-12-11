@@ -33,3 +33,4 @@ assets/demos/*.gif
 # Local-only bootstrapping tests
 tests/local/
 imgui.ini
+src/llama_mcp_gui/assets/fonts/*.ttf
