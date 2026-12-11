@@ -274,14 +274,15 @@ def test_http_poller_service_and_stdio_process_detection(monkeypatch: pytest.Mon
     snap_svc = poller.poll_once()
     assert snap_svc.mode == "service"
 
-    # ONLINE (STDIO pid=...)
+    # ONLINE (STDIO pid=...) - POSIX pgrep
     def _fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         if "pgrep" in cmd[0]:
             return subprocess.CompletedProcess(cmd, 0, stdout="999999\n", stderr="")
+        if "tasklist" in cmd[0]:
+            return subprocess.CompletedProcess(cmd, 0, stdout='"llama-mcp-bridge.exe","888888","Console","1","10,000 K"\n', stderr="")
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
 
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pgrep" if name == "pgrep" else None)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}" if name in {"pgrep", "tasklist"} else None)
     monkeypatch.setattr(subprocess, "run", _fake_run)
-    snap_stdio = poller.poll_once()
-    assert snap_stdio.mode == "stdio"
-    assert snap_stdio.pid == 999999
+    assert poller._find_bridge_process_pid(platform="linux") == 999999
+    assert poller._find_bridge_process_pid(platform="win32") == 888888

@@ -85,11 +85,25 @@ def test_headless_modules_do_not_import_numpy(module_name: str) -> None:
 
 
 def test_no_ttf_files_tracked_in_git() -> None:
-    proc = subprocess.run(
-        ["git", "ls-files", "*.ttf"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0
-    assert proc.stdout.strip() == "", f"Tracked .ttf files found: {proc.stdout}"
+    import shutil
+    from pathlib import Path
+
+    git_bin = shutil.which("git")
+    if git_bin is not None:
+        proc = subprocess.run(
+            [git_bin, "ls-files", "*.ttf"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0
+        assert proc.stdout.strip() == "", f"Tracked .ttf files found: {proc.stdout}"
+    else:
+        root = Path(__file__).resolve().parent.parent.parent
+        allowed = root / "src" / "llama_mcp_gui" / "assets" / "fonts"
+        bad = [
+            p
+            for p in root.rglob("*.ttf")
+            if allowed not in p.parents and ".venv" not in p.parts and ".git" not in p.parts
+        ]
+        assert not bad, f"Unexpected .ttf files found: {bad}"

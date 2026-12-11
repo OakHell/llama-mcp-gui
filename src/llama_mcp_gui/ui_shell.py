@@ -11,7 +11,9 @@ from llama_mcp_gui.bridge_client import (
     BridgeCommandRunner,
     BridgeHttpPoller,
     discover_bridge_url,
+    resolve_bridge_binary,
     resolve_bridge_workspace,
+    resolve_bridge_workspace_with_source,
 )
 from llama_mcp_gui.desktop_install import install_desktop_entry, uninstall_desktop_entry
 from llama_mcp_gui.theme import (
@@ -347,12 +349,39 @@ def run_gui_loop(
 
                 if debug and debug_drawer_open:
                     if imgui.begin_child("debug_drawer", size=(0.0, 140.0), child_flags=imgui.ChildFlags.BORDERS):
+                        ws_path, ws_src = resolve_bridge_workspace_with_source(workspace)
                         imgui.text("Global Debug / Internals")
                         imgui.separator()
+                        imgui.text(
+                            f"Workspace: {ws_path} ({ws_src})  "
+                            f"[bridge.ini={(ws_path / 'bridge.ini').is_file()}, "
+                            f"models.ini={(ws_path / 'models.ini').is_file()}]"
+                        )
+                        imgui.text(
+                            f"Bridge: {effective_url}  |  Mode: {snap.mode}  |  "
+                            f"Reason: {snap.ready_reason}  |  PID: {snap.pid}"
+                        )
+                        imgui.text(
+                            f"Font: {prefs.font_choice} ({prefs.font_size_preset}, "
+                            f"ligatures={prefs.ligatures}, scale={float(scale_x):.2f})"
+                        )
                         imgui.text(f"UI Font: {fonts.get('ui') or 'ImGui Default'}")
                         imgui.text(f"Mono Font: {fonts.get('mono') or 'ImGui Default'}")
                         imgui.text(f"Nerd Font: {fonts.get('nerd') or 'None'}")
-                        imgui.text(f"Bridge Mode: {snap.mode}  |  URL: {effective_url}")
+                        for bname in (
+                            "llama-mcp-bridge",
+                            "llama-mcp-config",
+                            "llama-mcp-models",
+                            "llama-mcp-chat",
+                            "llama-mcp-admin",
+                            "llama-mcp-ps",
+                            "llama-mcp-install",
+                        ):
+                            try:
+                                bpath = str(resolve_bridge_binary(bname, validate_schema=False))
+                            except FileNotFoundError:
+                                bpath = "missing"
+                            imgui.text(f"  {bname}: {bpath}")
                     imgui.end_child()
 
                 # 3. Slim Bottom Status Bar

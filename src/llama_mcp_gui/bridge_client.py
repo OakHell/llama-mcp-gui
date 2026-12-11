@@ -78,19 +78,19 @@ class BridgeHealthSnapshot:
     updated_at: float = 0.0
 
 
-def resolve_bridge_workspace(
+def resolve_bridge_workspace_with_source(
     explicit_dir: str | Path | None = None,
     *,
     platform: str | None = None,
     home: Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> Path:
-    """Resolve the active ``llama-mcp-bridge`` workspace directory."""
+) -> tuple[Path, str]:
+    """Resolve the active ``llama-mcp-bridge`` workspace directory and its source."""
     if explicit_dir:
-        return Path(explicit_dir).expanduser()
+        return Path(explicit_dir).expanduser(), "explicit"
     resolved_env = env if env is not None else os.environ
     if resolved_env.get("LLAMA_MCP_HOME"):
-        return Path(resolved_env["LLAMA_MCP_HOME"]).expanduser()
+        return Path(resolved_env["LLAMA_MCP_HOME"]).expanduser(), "LLAMA_MCP_HOME"
 
     plat = (platform if platform is not None else sys.platform).lower()
     resolved_home = home if home is not None else Path.home()
@@ -106,8 +106,25 @@ def resolve_bridge_workspace(
     if pointer.is_file():
         text = pointer.read_text(encoding="utf-8").strip()
         if text:
-            return Path(text).expanduser()
-    return default_ws
+            return Path(text).expanduser(), "global_pointer"
+    return default_ws, "os_default"
+
+
+def resolve_bridge_workspace(
+    explicit_dir: str | Path | None = None,
+    *,
+    platform: str | None = None,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve the active ``llama-mcp-bridge`` workspace directory."""
+    ws, _source = resolve_bridge_workspace_with_source(
+        explicit_dir,
+        platform=platform,
+        home=home,
+        env=env,
+    )
+    return ws
 
 
 def discover_bridge_url(workspace: Path, fallback: str = "http://127.0.0.1:8080") -> str:
@@ -263,12 +280,15 @@ class BridgeCommandRunner:
 
         cmd = [str(exe), *args]
 
+        child_env = dict(os.environ)
+        child_env.setdefault("LLAMA_MCP_HOME", str(resolve_bridge_workspace(platform=self._platform)))
         try:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=timeout,
+                env=child_env,
                 check=False,
             )
         except subprocess.TimeoutExpired:
@@ -428,9 +448,33 @@ class BridgeHttpPoller:
         except (FileNotFoundError, OSError, subprocess.SubprocessError):
             return None
 
-    def _find_bridge_process_pid(self) -> int | None:
-        if sys.platform.startswith("win"):  # pragma: no cover
+    def _find_bridge_process_pid(self, *, platform: str | None = None) -> int | None:
+        plat = (platform if platform is not None else sys.platform).lower()
+        my_pid = os.getpid()
+        if plat.startswith("win"):
+            tasklist = shutil.which("tasklist")
+            if not tasklist:
+                return None
+            try:
+                proc = subprocess.run(
+                    [tasklist, "/FI", "IMAGENAME eq llama-mcp-bridge.exe", "/FO", "CSV", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.0,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                return None
+            if proc.returncode != 0:
+                return None
+            for line in proc.stdout.splitlines():
+                parts = [p.strip().strip('"') for p in line.split(",")]
+                if len(parts) >= 2 and parts[1].isdigit():
+                    pid = int(parts[1])
+                    if pid != my_pid:
+                        return pid
             return None
+
         pgrep = shutil.which("pgrep")
         if not pgrep:
             return None

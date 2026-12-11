@@ -381,11 +381,12 @@ def test_gui_loop_cli_drawer_toggle_and_settings(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     fake_imgui = _FakeImgui(
-        clicked_buttons={">_ Terminal (0 commands) [Ctrl+`]", "  Settings"},
+        clicked_buttons={">_ Terminal (0 commands) [Ctrl+`]", "Debug", "  Settings"},
     )
     fake_glfw = _FakeGlfw()
     rc = run_gui_loop(
         poll_interval=0.05,
+        debug=True,
         glfw_mod=fake_glfw,
         imgui_mod=fake_imgui,
         gl_mod=_FakeGl(),
