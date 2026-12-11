@@ -402,11 +402,11 @@ def test_config_view_interactive_ini_editing_and_undo(
         def input_text(self, label: str, val: str, _buf: int) -> tuple[bool, str]:
             if label.startswith("host"):
                 return True, "0.0.0.0"
-            if label == "##new_preset_input":
+            if label == "##new_preset_name":
                 return True, "reasoner"
-            if label == "New Section":
-                return True, "tool:grep"
-            if label.startswith("##custom_key_"):
+            if label == "##new_tools_section":
+                return True, "grep"
+            if label.startswith("##add_key_"):
                 return True, "custom_flag"
             if label.startswith("##add_val_"):
                 return True, "1"
@@ -463,21 +463,27 @@ def test_config_view_interactive_ini_editing_and_undo(
     render_config_view(_InteractiveImgui(clicked_buttons={"Create##create_preset"}), poller, runner, state)
     assert "reasoner" in state.sections
     assert state.selected_preset == "reasoner"
+    render_config_view(_StubImgui(clicked_buttons={"Delete Preset"}), poller, runner, state)
+    assert "reasoner" not in state.sections
 
     # Discard changes via modal when switching to tools.ini
     render_config_view(_StubImgui(clicked_buttons={"tools.ini"}), poller, runner, state)
     render_config_view(_StubImgui(clicked_buttons={"Discard##modal"}), poller, runner, state)
     assert state.active_file == "tools.ini"
 
-    # 3. tools.ini: optional new file badge + Create Example tools.ini + Add Section + Add Setting
+    # 3. tools.ini: optional new file badge + Create Example tools.ini + Add Section + Add Setting + Delete
     im_tools = _InteractiveImgui(clicked_buttons={"Create Example tools.ini"})
     render_config_view(im_tools, poller, runner, state)
     assert any("tools.ini (new — optional)" in t for t in im_tools.texts)
     assert "tool:git_status" in state.sections
-    render_config_view(_InteractiveImgui(clicked_buttons={"+ Add Section"}), poller, runner, state)
+    render_config_view(_InteractiveImgui(clicked_buttons={"Add Section##add_tools_sec"}), poller, runner, state)
     assert "tool:grep" in state.sections
     render_config_view(_InteractiveImgui(clicked_buttons={"Add##add_btn_tools.ini::tool:grep"}), poller, runner, state)
     assert state.sections["tool:grep"]["custom_flag"] == "1"
+    render_config_view(_StubImgui(clicked_buttons={"×##del_tools.ini::tool:grep_custom_flag"}), poller, runner, state)
+    assert "custom_flag" not in state.sections["tool:grep"]
+    render_config_view(_StubImgui(clicked_buttons={"Delete Section##del_sec_tool:grep"}), poller, runner, state)
+    assert "tool:grep" not in state.sections
 
 
 def test_pick_filesystem_path_fallbacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

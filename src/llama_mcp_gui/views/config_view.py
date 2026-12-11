@@ -374,60 +374,69 @@ def _set_responsive_width(imgui_mod: Any, fraction: float) -> None:
             imgui_mod.set_next_item_width(max(80.0, avail * fraction))
 
 
+def _required_keys_for(active_file: str, section: str) -> frozenset[str]:
+    if active_file == "bridge.ini":
+        return SYSTEM_DERIVED_KEYS
+    if active_file == "models.ini" and section != "*":
+        return frozenset({"model"})
+    if active_file == "tools.ini":
+        return frozenset({"command"})
+    return frozenset()
+
+
+def _fuzzy_filter_keys(query: str, avail_keys: list[str]) -> list[str]:
+    q = query.strip().lower()
+    if not q:
+        return avail_keys[:6]
+    return [k for k in avail_keys if q in k.lower()][:6]
+
+
 def _render_add_setting_bar(
     imgui_mod: Any,
     state: ConfigViewState,
     section: str,
     items: dict[str, str],
 ) -> None:
-    """Render per-section isolated + Add Setting bar (guided-only for bridge.ini)."""
+    """Render bottom per-section + Add Setting row with live fuzzy key suggestions."""
     slot = f"{state.active_file}::{section}"
-    avail_keys = [k for k in _schema_keys_for(state.active_file, section) if k not in items]
+    schema_keys = _schema_keys_for(state.active_file, section)
+    avail_keys = [k for k in schema_keys if k not in items]
 
-    if state.active_file == "bridge.ini":
-        if not avail_keys:
-            imgui_mod.text("All bridge.ini keys configured")
-            return
-        options = avail_keys
-    else:
-        options = [*avail_keys, "Custom key..."]
-
-    cur_schema = state.add_selected_schema.get(slot, "")
-    if cur_schema not in options:
-        cur_schema = options[0]
-        state.add_selected_schema[slot] = cur_schema
+    cur_key = state.add_custom_key.get(slot, "")
+    cur_val = state.add_val.get(slot, "")
 
     _set_responsive_width(imgui_mod, 0.35)
-    ck, nk = _render_combo(imgui_mod, f"##schema_combo_{slot}", cur_schema, options)
+    ck, nk = imgui_mod.input_text(f"##add_key_{slot}", cur_key, 64)
     if ck:
-        state.add_selected_schema[slot] = nk
-        cur_schema = nk
-
-    if cur_schema == "Custom key...":
-        imgui_mod.same_line()
-        _set_responsive_width(imgui_mod, 0.25)
-        cck, nck = imgui_mod.input_text(f"##custom_key_{slot}", state.add_custom_key.get(slot, ""), 64)
-        if cck:
-            state.add_custom_key[slot] = nck
+        state.add_custom_key[slot] = nk
+        cur_key = nk
+    key_active = hasattr(imgui_mod, "is_item_active") and bool(imgui_mod.is_item_active())
 
     imgui_mod.same_line()
-    _set_responsive_width(imgui_mod, 0.35)
-    cv, nv = imgui_mod.input_text(f"##add_val_{slot}", state.add_val.get(slot, ""), 128)
+    _set_responsive_width(imgui_mod, 0.45)
+    cv, nv = imgui_mod.input_text(f"##add_val_{slot}", cur_val, 128)
     if cv:
         state.add_val[slot] = nv
 
     imgui_mod.same_line()
     if imgui_mod.button(f"Add##add_btn_{slot}"):
-        effective_key = (
-            state.add_custom_key.get(slot, "").strip()
-            if cur_schema == "Custom key..."
-            else cur_schema.strip()
-        )
+        effective_key = state.add_custom_key.get(slot, "").strip()
         if effective_key:
-            items[effective_key] = state.add_val.get(slot, "")
-            state.add_custom_key[slot] = ""
-            state.add_val[slot] = ""
-            state.add_selected_schema[slot] = ""
+            if state.active_file == "bridge.ini" and effective_key not in schema_keys:
+                state.save_error = f"Unknown bridge.ini key for [{section}]: {effective_key}"
+            else:
+                items[effective_key] = state.add_val.get(slot, "")
+                state.add_custom_key[slot] = ""
+                state.add_val[slot] = ""
+                state.save_error = ""
+
+    if avail_keys and (key_active or (cur_key.strip() and cur_key.strip() not in avail_keys)):
+        matches = _fuzzy_filter_keys(cur_key, avail_keys)
+        for idx, cand in enumerate(matches):
+            if idx > 0:
+                imgui_mod.same_line()
+            if imgui_mod.button(f"{cand}##suggest_{slot}_{cand}"):
+                state.add_custom_key[slot] = cand
 
 
 def _render_section_fields(
@@ -474,6 +483,11 @@ def _render_section_fields(
                 else:
                     del items[key]
 
+        if not read_only and key in items and key not in _required_keys_for(state.active_file, section):
+            imgui_mod.same_line()
+            if imgui_mod.button(f"×##del_{state.active_file}::{section}_{key}"):
+                del items[key]
+
     if not read_only:
         _render_add_setting_bar(imgui_mod, state, section, items)
 
@@ -501,7 +515,7 @@ def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_on
             state.adding_preset = not state.adding_preset
 
         if state.adding_preset:
-            changed_name, new_name = imgui_mod.input_text("##new_preset_input", state.new_preset_name, 64)
+            changed_name, new_name = imgui_mod.input_text("##new_preset_name", state.new_preset_name, 64)
             if changed_name:
                 state.new_preset_name = new_name
             imgui_mod.same_line()
@@ -627,19 +641,47 @@ def render_config_view(
         if active_sec and active_sec in state.sections:
             label = "Default [*]" if active_sec == "*" else f"[{active_sec}]"
             imgui_mod.text(label)
-            _render_section_fields(
-                imgui_mod,
-                state,
-                active_sec,
-                state.sections[active_sec],
-                read_only=read_only,
-                ws=ws,
-                all_presets=all_presets,
-                embed_presets=embed_presets,
-            )
+            if not read_only and active_sec != "*":
+                imgui_mod.same_line()
+                if imgui_mod.button("Delete Preset"):
+                    del state.sections[active_sec]
+                    state.selected_preset = "*" if "*" in state.sections else next(iter(state.sections), "*")
+                    active_sec = None
+            if active_sec and active_sec in state.sections:
+                _render_section_fields(
+                    imgui_mod,
+                    state,
+                    active_sec,
+                    state.sections[active_sec],
+                    read_only=read_only,
+                    ws=ws,
+                    all_presets=all_presets,
+                    embed_presets=embed_presets,
+                )
     else:
-        for sec, items in state.sections.items():
+        if state.active_file == "tools.ini" and not read_only:
+            c_s, n_s = imgui_mod.input_text("##new_tools_section", state.new_section_name, 64)
+            if c_s:
+                state.new_section_name = n_s
+            imgui_mod.same_line()
+            if imgui_mod.button("Add Section##add_tools_sec") and state.new_section_name.strip():
+                raw_sec = state.new_section_name.strip()
+                sec_name = raw_sec if raw_sec.startswith("tool:") else f"tool:{raw_sec}"
+                if sec_name not in state.sections:
+                    state.sections[sec_name] = {"command": "", "description": ""}
+                state.new_section_name = ""
+            if not state.sections:
+                imgui_mod.same_line()
+                if imgui_mod.button("Create Example tools.ini"):
+                    state.sections = _copy_sections(EXAMPLE_TOOLS_INI)
+        for sec in list(state.sections):
+            items = state.sections[sec]
             imgui_mod.text(f"[{sec}]")
+            if state.active_file == "tools.ini" and not read_only:
+                imgui_mod.same_line()
+                if imgui_mod.button(f"Delete Section##del_sec_{sec}"):
+                    del state.sections[sec]
+                    continue
             _render_section_fields(
                 imgui_mod,
                 state,
@@ -650,18 +692,6 @@ def render_config_view(
                 all_presets=all_presets,
                 embed_presets=embed_presets,
             )
-        if state.active_file == "tools.ini" and not read_only:
-            if not state.sections and imgui_mod.button("Create Example tools.ini"):
-                state.sections = _copy_sections(EXAMPLE_TOOLS_INI)
-            c_s, n_s = imgui_mod.input_text("New Section", state.new_section_name, 64)
-            if c_s:
-                state.new_section_name = n_s
-            imgui_mod.same_line()
-            if imgui_mod.button("+ Add Section") and state.new_section_name.strip():
-                sec_name = state.new_section_name.strip()
-                if sec_name not in state.sections:
-                    state.sections[sec_name] = {"command": "", "enabled": "true"}
-                state.new_section_name = ""
 
     if state.unsaved_modal_open or state.pending_nav_view is not None:
         state.unsaved_modal_open = True
