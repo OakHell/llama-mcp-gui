@@ -489,10 +489,36 @@ def test_idle_loop_controller_and_wake_ui() -> None:
     assert calls == ["poll", "poll", "poll", "poll"]
     assert ctrl.burst_frames_remaining == 0
 
-    # Next frame is idle -> uses wait_events_timeout(1.0) and resets burst to 4
+    # Next frame is idle with early wake -> uses wait_events_timeout(1.0) and resets burst to 4
     assert ctrl.wait_or_poll(glfw_stub) is False
     assert calls[-1] == "wait:1.0"
     assert ctrl.burst_frames_remaining == 4
+
+    # Full idle timeout (no early event) -> stays IDLE (<=1 Hz) without resetting burst
+    fake_now = [100.0]
+
+    def _advancing_monotonic() -> float:
+        return fake_now[0]
+
+    class _TimeoutGlfwStub:
+        def poll_events(self) -> None:
+            calls.append("poll")
+
+        def wait_events_timeout(self, timeout: float) -> None:
+            calls.append(f"wait:{timeout}")
+            fake_now[0] += timeout
+
+    import llama_mcp_gui.app as app_mod
+
+    orig_monotonic = app_mod.time.monotonic
+    try:
+        app_mod.time.monotonic = _advancing_monotonic  # type: ignore[assignment]  # -- deterministic clock in unit test
+        ctrl.burst_frames_remaining = 0
+        assert ctrl.wait_or_poll(_TimeoutGlfwStub()) is False
+        assert ctrl.burst_frames_remaining == 0
+        assert "IDLE (<=1 Hz)" in ctrl.status_label()
+    finally:
+        app_mod.time.monotonic = orig_monotonic
 
     # Stays active while runner_running or streaming
     ctrl.burst_frames_remaining = 0
@@ -509,3 +535,53 @@ def test_idle_loop_controller_and_wake_ui() -> None:
             raise RuntimeError("not initialized")
 
     wake_ui(_BrokenGlfw())
+
+
+def test_debug_drawer_splitter_clamps_height() -> None:
+    child_sizes: list[tuple[str, tuple[float, float]]] = []
+
+    class _SplitterImgui(_FakeImgui):
+        def __init__(self, delta_y: float) -> None:
+            super().__init__(clicked_buttons={"Debug"})
+            self.io.mouse_delta = (0.0, delta_y)
+            self._last_invisible = False
+
+        def invisible_button(self, label: str, _size: tuple[float, float]) -> bool:
+            self._last_invisible = label == "##debug_splitter"
+            return False
+
+        def is_item_active(self) -> bool:
+            return self._last_invisible
+
+        def begin_child(self, name: str, size: tuple[float, float] = (0.0, 0.0), **_kw: Any) -> bool:
+            child_sizes.append((name, size))
+            return super().begin_child(name, size=size, **_kw)
+
+    # Dragging way up clamps at 60% of window height (800 * 0.6 = 480.0)
+    run_gui_loop(
+        debug=True,
+        poll_interval=10.0,
+        glfw_mod=_FakeGlfw(),
+        imgui_mod=_SplitterImgui(delta_y=-9999.0),
+        gl_mod=_FakeGl(),
+        renderer_cls=_FakeRenderer,
+        max_frames=2,
+    )
+    debug_heights = [sz[1] for name, sz in child_sizes if name == "debug_drawer"]
+    assert debug_heights
+    assert debug_heights[-1] == 480.0
+
+    # Dragging way down clamps at minimum 80.0
+    child_sizes.clear()
+    run_gui_loop(
+        debug=True,
+        poll_interval=10.0,
+        glfw_mod=_FakeGlfw(),
+        imgui_mod=_SplitterImgui(delta_y=9999.0),
+        gl_mod=_FakeGl(),
+        renderer_cls=_FakeRenderer,
+        max_frames=2,
+    )
+    debug_heights = [sz[1] for name, sz in child_sizes if name == "debug_drawer"]
+    assert debug_heights
+    assert debug_heights[-1] == 80.0

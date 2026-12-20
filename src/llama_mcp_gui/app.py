@@ -96,6 +96,7 @@ class IdleLoopController:
     burst_frames_remaining: int = 4
     last_frame_ts: float = field(default_factory=time.monotonic)
     last_interval_s: float = 0.0
+    last_was_active: bool = True
 
     def trigger_burst(self) -> None:
         """Reset burst counter so ImGui transitions settle immediately."""
@@ -129,16 +130,22 @@ class IdleLoopController:
             streaming=streaming,
             file_dialog_open=file_dialog_open,
         ):
+            self.last_was_active = True
             glfw_mod.poll_events()
             if self.burst_frames_remaining > 0:
                 self.burst_frames_remaining -= 1
             return True
 
+        self.last_was_active = False
         if hasattr(glfw_mod, "wait_events_timeout"):
+            wait_start = time.monotonic()
             glfw_mod.wait_events_timeout(self.idle_timeout_s)
+            wait_elapsed = time.monotonic() - wait_start
+            if wait_elapsed < self.idle_timeout_s * 0.9:
+                self.burst_frames_remaining = self.burst_frames
         else:
             glfw_mod.poll_events()
-        self.burst_frames_remaining = self.burst_frames
+            self.burst_frames_remaining = self.burst_frames
         return False
 
     def status_label(
@@ -151,10 +158,13 @@ class IdleLoopController:
         """Return human-readable loop state and measured Hz for the debug drawer."""
         mode = (
             "ACTIVE"
-            if self.is_active(
-                runner_running=runner_running,
-                streaming=streaming,
-                file_dialog_open=file_dialog_open,
+            if (
+                self.last_was_active
+                or self.is_active(
+                    runner_running=runner_running,
+                    streaming=streaming,
+                    file_dialog_open=file_dialog_open,
+                )
             )
             else "IDLE (<=1 Hz)"
         )

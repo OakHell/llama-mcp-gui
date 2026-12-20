@@ -138,7 +138,7 @@ def discover_bridge_url(workspace: Path, fallback: str = "http://127.0.0.1:8080"
     except (configparser.Error, OSError):
         return fallback
     port = parser.get("bridge", "metrics_port", fallback="").strip()
-    if port.isdigit():
+    if port.isdigit() and int(port) > 0:
         return f"http://127.0.0.1:{port}"
     return fallback
 
@@ -335,9 +335,12 @@ class BridgeCommandRunner:
 class BridgeHttpPoller:
     """Polls ``/livez``, ``/readyz``, and ``/metrics/prometheus`` into a thread-safe snapshot."""
 
-    def __init__(self, base_url: str, *, timeout: float = 2.0) -> None:
+    def __init__(self, base_url: str, *, timeout: float = 2.0, fallback_ttl: float = 5.0) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._fallback_ttl = fallback_ttl
+        self._last_fallback_ts = 0.0
+        self._last_fallback_snap: BridgeHealthSnapshot | None = None
         self._lock = threading.Lock()
         self._snapshot = BridgeHealthSnapshot(live=False, ready=False, ready_reason="not_polled")
 
@@ -401,27 +404,49 @@ class BridgeHttpPoller:
                 updated_at=now,
             )
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
-            svc_state = self._check_service_status()
-            if svc_state is not None:
-                snap = BridgeHealthSnapshot(
-                    live=True,
-                    ready=True,
-                    ready_reason="STANDBY (AUTO-SPAWN)" if svc_state == "standby" else "service",
-                    mode=svc_state,
-                    error=None,
-                    updated_at=now,
-                )
+            if (
+                self._last_fallback_snap is not None
+                and self._fallback_ttl > 0.0
+                and (now - self._last_fallback_ts) < self._fallback_ttl
+            ):
+                snap = self._last_fallback_snap
             else:
-                pid = self._find_bridge_process_pid()
-                snap = BridgeHealthSnapshot(
-                    live=pid is not None,
-                    ready=pid is not None,
-                    ready_reason=f"stdio (pid {pid})" if pid is not None else "unreachable",
-                    mode="stdio" if pid is not None else "offline",
-                    pid=pid,
-                    error=None if pid is not None else str(exc),
-                    updated_at=now,
-                )
+                svc_state = self._check_service_status()
+                if svc_state is not None:
+                    snap = BridgeHealthSnapshot(
+                        live=True,
+                        ready=True,
+                        ready_reason="STANDBY (AUTO-SPAWN)" if svc_state == "standby" else "service",
+                        mode=svc_state,
+                        error=None,
+                        updated_at=now,
+                    )
+                else:
+                    ps_info = self._check_ps_json()
+                    if ps_info is not None:
+                        ps_mode, ps_pid = ps_info
+                        snap = BridgeHealthSnapshot(
+                            live=True,
+                            ready=True,
+                            ready_reason=f"{ps_mode} (pid {ps_pid})" if ps_pid is not None else ps_mode,
+                            mode=ps_mode,
+                            pid=ps_pid,
+                            error=None,
+                            updated_at=now,
+                        )
+                    else:
+                        pid = self._find_bridge_process_pid()
+                        snap = BridgeHealthSnapshot(
+                            live=pid is not None,
+                            ready=pid is not None,
+                            ready_reason=f"stdio (pid {pid})" if pid is not None else "unreachable",
+                            mode="stdio" if pid is not None else "offline",
+                            pid=pid,
+                            error=None if pid is not None else str(exc),
+                            updated_at=now,
+                        )
+                self._last_fallback_snap = snap
+                self._last_fallback_ts = now
 
         with self._lock:
             self._snapshot = snap
@@ -430,11 +455,14 @@ class BridgeHttpPoller:
     def _check_service_status(self) -> str | None:
         try:
             exe = resolve_bridge_binary("llama-mcp-bridge", validate_schema=False)
+            child_env = dict(os.environ)
+            child_env.setdefault("LLAMA_MCP_HOME", str(resolve_bridge_workspace()))
             proc = subprocess.run(
                 [str(exe), "--status"],
                 capture_output=True,
                 text=True,
                 timeout=1.5,
+                env=child_env,
                 check=False,
             )
             if proc.returncode != 0:
@@ -447,6 +475,48 @@ class BridgeHttpPoller:
             return None
         except (FileNotFoundError, OSError, subprocess.SubprocessError):
             return None
+
+    def _check_ps_json(self) -> tuple[str, int | None] | None:
+        try:
+            exe = resolve_bridge_binary("llama-mcp-ps", validate_schema=False)
+            child_env = dict(os.environ)
+            child_env.setdefault("LLAMA_MCP_HOME", str(resolve_bridge_workspace()))
+            proc = subprocess.run(
+                [str(exe), "--json"],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                env=child_env,
+                check=False,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return None
+            data = json.loads(proc.stdout)
+        except (FileNotFoundError, OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            return None
+
+        entries: list[dict[str, Any]] = []
+        if isinstance(data, list):
+            entries = [e for e in data if isinstance(e, dict)]
+        elif isinstance(data, dict):
+            if isinstance(data.get("processes"), list):
+                entries = [e for e in data["processes"] if isinstance(e, dict)]
+            elif data.get("running") or data.get("pid") is not None:
+                entries = [data]
+
+        my_pid = os.getpid()
+        for entry in entries:
+            raw_pid = entry.get("pid")
+            pid = int(raw_pid) if isinstance(raw_pid, int) or (isinstance(raw_pid, str) and raw_pid.isdigit()) else None
+            if pid is not None and pid == my_pid:
+                continue
+            status = str(entry.get("status") or entry.get("mode") or "").lower()
+            if status in {"stopped", "offline", "dead"}:
+                continue
+            mode = "service" if status == "service" else ("standby" if status == "standby" else "stdio")
+            if pid is not None or entry.get("running") or status in {"running", "online", "service", "standby"}:
+                return mode, pid
+        return None
 
     def _find_bridge_process_pid(self, *, platform: str | None = None) -> int | None:
         plat = (platform if platform is not None else sys.platform).lower()

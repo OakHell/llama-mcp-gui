@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from llama_mcp_gui import __version__
-from llama_mcp_gui.app import IdleLoopController
+from llama_mcp_gui.app import IdleLoopController, wake_ui
 from llama_mcp_gui.bridge_client import (
     BridgeCommandRunner,
     BridgeHttpPoller,
@@ -217,6 +217,7 @@ def run_gui_loop(
     poller_enabled = True
     cli_drawer_open = False
     debug_drawer_open = False
+    debug_drawer_height = 180.0
     cli_log_cache: dict[str, Any] = {"count": -1, "text": ""}
     stop_event = threading.Event()
 
@@ -224,7 +225,15 @@ def run_gui_loop(
         while not stop_event.is_set():
             stop_event.wait(max(0.2, poll_interval))
             if not stop_event.is_set() and poller_enabled:
-                poller.poll_once()
+                prev = poller.snapshot()
+                curr = poller.poll_once()
+                if (prev.live, prev.ready, prev.mode, prev.pid) != (
+                    curr.live,
+                    curr.ready,
+                    curr.mode,
+                    curr.pid,
+                ):
+                    wake_ui(glfw)
 
     poll_thread = threading.Thread(target=_poll_worker, name="bridge-http-poller", daemon=True)
     poll_thread.start()
@@ -288,7 +297,13 @@ def run_gui_loop(
                 imgui.push_font(active_font, scaled_size)
 
             if imgui.begin("##llama_mcp_host", flags=host_flags):
-                footer_h = 34.0 + (224.0 if cli_drawer_open else 0.0) + (144.0 if (debug and debug_drawer_open) else 0.0)
+                max_debug_h = max(120.0, float(win_h) * 0.6)
+                debug_drawer_height = max(80.0, min(debug_drawer_height, max_debug_h))
+                footer_h = (
+                    34.0
+                    + (224.0 if cli_drawer_open else 0.0)
+                    + ((debug_drawer_height + 10.0) if (debug and debug_drawer_open) else 0.0)
+                )
                 # 1. Left Navigation Rail (220px fixed width)
                 if imgui.begin_child("nav_rail", size=(220.0, -footer_h), child_flags=imgui.ChildFlags.BORDERS):
                     imgui.text(f"Llama MCP GUI v{__version__}")
@@ -368,7 +383,16 @@ def run_gui_loop(
                     )
 
                 if debug and debug_drawer_open:
-                    if imgui.begin_child("debug_drawer", size=(0.0, 140.0), child_flags=imgui.ChildFlags.BORDERS):
+                    if hasattr(imgui, "invisible_button"):
+                        imgui.invisible_button("##debug_splitter", (0.0, 6.0))
+                        if hasattr(imgui, "is_item_active") and imgui.is_item_active():
+                            delta = getattr(io, "mouse_delta", (0.0, 0.0))
+                            debug_drawer_height = max(80.0, min(debug_drawer_height - float(delta[1]), max_debug_h))
+                    if imgui.begin_child(
+                        "debug_drawer",
+                        size=(0.0, debug_drawer_height),
+                        child_flags=imgui.ChildFlags.BORDERS,
+                    ):
                         ws_path, ws_src = resolve_bridge_workspace_with_source(workspace)
                         imgui.text("Global Debug / Internals")
                         imgui.separator()

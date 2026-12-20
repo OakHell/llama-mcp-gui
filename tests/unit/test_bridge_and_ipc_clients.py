@@ -252,7 +252,7 @@ def test_resolve_bridge_workspace_and_discover_url(tmp_path: Path) -> None:
 
 
 def test_http_poller_service_and_stdio_process_detection(monkeypatch: pytest.MonkeyPatch) -> None:
-    poller = BridgeHttpPoller("http://127.0.0.1:1", timeout=0.2)
+    poller = BridgeHttpPoller("http://127.0.0.1:1", timeout=0.2, fallback_ttl=0.0)
     monkeypatch.setattr("llama_mcp_gui.bridge_client.resolve_bridge_binary", lambda *_a, **_kw: "/bin/true")
 
     # STANDBY (AUTO-SPAWN)
@@ -286,3 +286,47 @@ def test_http_poller_service_and_stdio_process_detection(monkeypatch: pytest.Mon
     monkeypatch.setattr(subprocess, "run", _fake_run)
     assert poller._find_bridge_process_pid(platform="linux") == 999999
     assert poller._find_bridge_process_pid(platform="win32") == 888888
+
+
+def test_discover_bridge_url_ignores_zero_and_poller_ps_json_ttl(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    from llama_mcp_gui.bridge_client import discover_bridge_url
+
+    (tmp_path / "bridge.ini").write_text("[bridge]\nmetrics_port = 0\n", encoding="utf-8")
+    assert discover_bridge_url(tmp_path, fallback="http://127.0.0.1:8080") == "http://127.0.0.1:8080"
+
+    calls: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        calls.append(cmd)
+        if "llama-mcp-ps" in cmd[0]:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout='{"processes": [{"pid": 424242, "status": "running"}]}',
+                stderr="",
+            )
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        "llama_mcp_gui.bridge_client.resolve_bridge_binary",
+        lambda name, **_kw: Path(f"/usr/bin/{name}"),
+    )
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    poller = BridgeHttpPoller("http://127.0.0.1:1", timeout=0.2, fallback_ttl=5.0)
+    snap1 = poller.poll_once()
+    assert snap1.live is True
+    assert snap1.ready is True
+    assert snap1.mode == "stdio"
+    assert snap1.pid == 424242
+    count_after_first = len(calls)
+
+    # Second poll within 5s TTL reuses cached fallback snapshot without spawning subprocesses
+    snap2 = poller.poll_once()
+    assert snap2 == snap1
+    assert len(calls) == count_after_first
