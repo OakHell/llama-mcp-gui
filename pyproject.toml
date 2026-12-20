@@ -7,13 +7,13 @@ name = "llama-mcp-gui"
 version = "0.1.0"
 description = "Cross-platform ImGui desktop companion for llama-mcp-bridge."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["slimgui", "glfw", "PyOpenGL", "numpy"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -35,7 +35,7 @@ llama-mcp-gui = "llama_mcp_gui.app:main"
 llama-mcp-gui = "llama_mcp_gui.app:main"
 
 [dependency-groups]
-dev = ["ruff", "mypy", "pytest", "pytest-cov"]
+dev = ["ruff", "mypy", "pytest", "pytest-cov", "pare-py"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llama_mcp_gui"]

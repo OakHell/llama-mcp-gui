@@ -178,7 +178,7 @@ def _load_ini_sections(path: Path) -> dict[str, dict[str, str]]:
     if not path.is_file():
         return {}
     cp = configparser.ConfigParser(interpolation=None)
-    cp.optionxform = str  # type: ignore[assignment]
+    cp.optionxform = str  # type: ignore[assignment]  # -- ConfigParser.optionxform stub rejects builtin str
     try:
         cp.read(path, encoding="utf-8")
     except (configparser.Error, OSError):
@@ -189,7 +189,7 @@ def _load_ini_sections(path: Path) -> dict[str, dict[str, str]]:
 def _write_ini_sections(path: Path, sections: dict[str, dict[str, str]]) -> None:
     """Write ``{section: {key: value}}`` back to an INI file."""
     cp = configparser.ConfigParser(interpolation=None)
-    cp.optionxform = str  # type: ignore[assignment]
+    cp.optionxform = str  # type: ignore[assignment]  # -- ConfigParser.optionxform stub rejects builtin str
     for sec, items in sections.items():
         cp[sec] = items
     path.parent.mkdir(parents=True, exist_ok=True)

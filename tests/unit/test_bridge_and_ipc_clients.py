@@ -172,8 +172,8 @@ def test_parse_prometheus_text_and_http_poller() -> None:
         server.server_close()
 
     # Connection error after server closed (with service/process fallbacks mocked off)
-    poller._check_service_status = lambda: None  # type: ignore[method-assign]
-    poller._find_bridge_process_pid = lambda: None  # type: ignore[method-assign]
+    poller._check_service_status = lambda: None  # type: ignore[method-assign]  # -- disable OS service fallback in unit test
+    poller._find_bridge_process_pid = lambda: None  # type: ignore[method-assign]  # -- disable process scan fallback in unit test
     snap_err = poller.poll_once()
     assert snap_err.live is False
     assert snap_err.ready is False

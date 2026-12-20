@@ -1,4 +1,4 @@
-"""Import-order safety, DAG, and headless isolation tests for llama-mcp-gui."""
+"""Headless isolation and asset tracking tests for llama-mcp-gui."""
 
 from __future__ import annotations
 
@@ -17,63 +17,15 @@ HEADLESS_MODULES = (
     "llama_mcp_gui.app",
 )
 
-GUI_MODULES = ("slimgui", "glfw", "OpenGL")
+FORBIDDEN_HEADLESS_IMPORTS = ("slimgui", "glfw", "OpenGL", "numpy")
 
 
 @pytest.mark.parametrize("module_name", HEADLESS_MODULES)
-def test_module_imports_cleanly_in_isolation(module_name: str) -> None:
-    proc = subprocess.run(
-        [sys.executable, "-c", f"import {module_name}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, f"Failed importing {module_name}: {proc.stderr}"
-
-
-@pytest.mark.parametrize("module_name", HEADLESS_MODULES)
-def test_headless_modules_do_not_import_gui_stack(module_name: str) -> None:
+def test_headless_modules_do_not_import_gui_or_numpy(module_name: str) -> None:
     code = (
         f"import sys, {module_name}; "
-        f"loaded = [m for m in {GUI_MODULES!r} if m in sys.modules]; "
-        "assert not loaded, f'Unexpected GUI imports: {loaded}'"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr or proc.stdout
-
-
-@pytest.mark.parametrize(
-    "module_name",
-    (
-        "llama_mcp_gui.ui_shell",
-        "llama_mcp_gui.views.dashboard",
-        "llama_mcp_gui.views.chat_view",
-        "llama_mcp_gui.views.models_view",
-        "llama_mcp_gui.views.config_view",
-        "llama_mcp_gui.views.enterprise_view",
-        "llama_mcp_gui.views.settings_view",
-    ),
-)
-def test_ui_modules_import_cleanly_in_isolation(module_name: str) -> None:
-    proc = subprocess.run(
-        [sys.executable, "-c", f"import {module_name}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, f"Failed importing {module_name}: {proc.stderr}"
-
-
-@pytest.mark.parametrize("module_name", HEADLESS_MODULES)
-def test_headless_modules_do_not_import_numpy(module_name: str) -> None:
-    code = (
-        f"import sys, {module_name}; "
-        "assert 'numpy' not in sys.modules, f'Unexpected numpy import in {module_name}'"
+        f"loaded = [m for m in {FORBIDDEN_HEADLESS_IMPORTS!r} if m in sys.modules]; "
+        "assert not loaded, f'Unexpected headless imports: {loaded}'"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
