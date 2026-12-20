@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -184,7 +185,7 @@ def test_load_ui_preferences_edge_cases(tmp_path: Path) -> None:
     assert loaded.font_size == 20.0
 
 
-def test_fc_match_and_discover_fonts_cross_platform(
+def test_fc_match_font_branches(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -228,23 +229,59 @@ def test_fc_match_and_discover_fonts_cross_platform(
     )
     assert _fc_match_font("JetBrainsMono Nerd Font") == nerd_ttf
 
-    # Cross-platform discover_fonts with Nerd Font + UI font in home dir (hits break)
+
+@pytest.mark.skipif(sys.platform in {"darwin", "win32"}, reason="POSIX (Linux/FreeBSD) font discovery test")
+def test_discover_fonts_posix_home_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "llama_mcp_gui.theme.bundled_font_paths",
         lambda: {"bundled_mono": None, "bundled_mono_nl": None},
     )
-    for plat, rel_dir in (
-        ("linux", ".local/share/fonts"),
-        ("freebsd", ".local/share/fonts"),
-        ("darwin", "Library/Fonts"),
-        ("win32", "AppData/Local/Microsoft/Windows/Fonts"),
-    ):
-        home = tmp_path / plat
-        fdir = home / rel_dir
-        fdir.mkdir(parents=True, exist_ok=True)
-        (fdir / "JetBrainsMonoNerdFont-Regular.ttf").write_text("", encoding="utf-8")
-        (fdir / "Inter-Regular.ttf").write_text("", encoding="utf-8")
-        res = discover_fonts(platform=plat, home=home)
-        assert res["mono"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
-        assert res["nerd"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
-        assert res["ui"] == fdir / "Inter-Regular.ttf"
+    fdir = tmp_path / ".local/share/fonts"
+    fdir.mkdir(parents=True, exist_ok=True)
+    (fdir / "JetBrainsMonoNerdFont-Regular.ttf").write_text("", encoding="utf-8")
+    (fdir / "Inter-Regular.ttf").write_text("", encoding="utf-8")
+    res = discover_fonts(home=tmp_path)
+    assert res["mono"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+    assert res["nerd"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+    assert res["ui"] == fdir / "Inter-Regular.ttf"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS font discovery test")
+def test_discover_fonts_macos_home_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "llama_mcp_gui.theme.bundled_font_paths",
+        lambda: {"bundled_mono": None, "bundled_mono_nl": None},
+    )
+    fdir = tmp_path / "Library/Fonts"
+    fdir.mkdir(parents=True, exist_ok=True)
+    (fdir / "JetBrainsMonoNerdFont-Regular.ttf").write_text("", encoding="utf-8")
+    (fdir / "Inter-Regular.ttf").write_text("", encoding="utf-8")
+    res = discover_fonts(home=tmp_path)
+    assert res["mono"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+    assert res["nerd"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+    assert res["ui"] == fdir / "Inter-Regular.ttf"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows font discovery test")
+def test_discover_fonts_windows_home_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "llama_mcp_gui.theme.bundled_font_paths",
+        lambda: {"bundled_mono": None, "bundled_mono_nl": None},
+    )
+    fdir = tmp_path / "AppData/Local/Microsoft/Windows/Fonts"
+    fdir.mkdir(parents=True, exist_ok=True)
+    (fdir / "JetBrainsMonoNerdFont-Regular.ttf").write_text("", encoding="utf-8")
+    (fdir / "Inter-Regular.ttf").write_text("", encoding="utf-8")
+    res = discover_fonts(home=tmp_path)
+    assert res["mono"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+    assert res["nerd"] == fdir / "JetBrainsMonoNerdFont-Regular.ttf"
+    assert res["ui"] == fdir / "Inter-Regular.ttf"

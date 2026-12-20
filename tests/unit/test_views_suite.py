@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -504,23 +506,31 @@ def test_pick_filesystem_path_fallbacks(tmp_path: Path, monkeypatch: pytest.Monk
     # zenity fallback
     monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/zenity" if cmd == "zenity" else None)
     monkeypatch.setattr("llama_mcp_gui.views.config_view.subprocess.run", lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="/tmp/z.gguf\n"))
-    assert pick_filesystem_path(kind="dir", initial_dir=tmp_path) == "/tmp/z.gguf"
+    if sys.platform not in {"darwin", "win32"}:
+        assert pick_filesystem_path(kind="dir", initial_dir=tmp_path) == "/tmp/z.gguf"
 
-    # kdialog fallback
-    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/kdialog" if cmd == "kdialog" else None)
-    assert pick_filesystem_path(kind="file", initial_dir=tmp_path) == "/tmp/z.gguf"
-
-    # macOS osascript fallback
-    monkeypatch.setattr("llama_mcp_gui.views.config_view.sys.platform", "darwin")
-    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/osascript" if cmd == "osascript" else None)
-    assert pick_filesystem_path(kind="file") == "/tmp/z.gguf"
-
-    # Windows PowerShell fallback
-    monkeypatch.setattr("llama_mcp_gui.views.config_view.sys.platform", "win32")
-    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "powershell.exe" if cmd == "powershell" else None)
-    assert pick_filesystem_path(kind="dir") == "/tmp/z.gguf"
+        # kdialog fallback
+        monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/kdialog" if cmd == "kdialog" else None)
+        assert pick_filesystem_path(kind="file", initial_dir=tmp_path) == "/tmp/z.gguf"
 
     # no picker available
-    monkeypatch.setattr("llama_mcp_gui.views.config_view.sys.platform", "linux")
     monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda _cmd: None)
     assert pick_filesystem_path() is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS osascript fallback test")
+def test_pick_filesystem_path_macos_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llama_mcp_gui.views.config_view import pick_filesystem_path
+
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "/usr/bin/osascript" if cmd == "osascript" else None)
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.subprocess.run", lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="/tmp/z.gguf\n"))
+    assert pick_filesystem_path(kind="file") == "/tmp/z.gguf"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell fallback test")
+def test_pick_filesystem_path_windows_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from llama_mcp_gui.views.config_view import pick_filesystem_path
+
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "powershell.exe" if cmd == "powershell" else None)
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.subprocess.run", lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="/tmp/z.gguf\n"))
+    assert pick_filesystem_path(kind="dir") == "/tmp/z.gguf"

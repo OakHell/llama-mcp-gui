@@ -271,7 +271,7 @@ def discover_fonts(
     resolved_home = home if home is not None else Path.home()
 
     if plat.startswith("win"):
-        search_dirs = [Path("C:/Windows/Fonts"), resolved_home / "AppData/Local/Microsoft/Windows/Fonts"]
+        search_dirs = [resolved_home / "AppData/Local/Microsoft/Windows/Fonts", Path("C:/Windows/Fonts")]
     elif plat == "darwin":
         search_dirs = [
             resolved_home / "Library/Fonts",
