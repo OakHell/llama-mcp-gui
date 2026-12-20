@@ -534,3 +534,86 @@ def test_pick_filesystem_path_windows_fallback(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda cmd: "powershell.exe" if cmd == "powershell" else None)
     monkeypatch.setattr("llama_mcp_gui.views.config_view.subprocess.run", lambda *_a, **_kw: SimpleNamespace(returncode=0, stdout="/tmp/z.gguf\n"))
     assert pick_filesystem_path(kind="dir") == "/tmp/z.gguf"
+
+
+def test_config_view_os_independent_helpers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+
+    from llama_mcp_gui.views.config_view import (
+        _apply_pending_switch,
+        _render_combo,
+        _render_models_preset_bar,
+        _save_active_ini,
+        pick_filesystem_path,
+    )
+
+    # tkinter fallback for both file and dir when no CLI picker exists
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.shutil.which", lambda _cmd: None)
+    destroyed: list[bool] = []
+
+    class _FakeTkRoot:
+        def withdraw(self) -> None:
+            pass
+
+        def destroy(self) -> None:
+            destroyed.append(True)
+
+    fake_filedialog = types.ModuleType("tkinter.filedialog")
+    fake_filedialog.askopenfilename = lambda **_kw: "/tmp/tk_file.gguf"  # type: ignore[attr-defined]  # -- synthetic stub module
+    fake_filedialog.askdirectory = lambda **_kw: "/tmp/tk_dir"  # type: ignore[attr-defined]  # -- synthetic stub module
+    fake_tk = types.ModuleType("tkinter")
+    fake_tk.Tk = _FakeTkRoot  # type: ignore[attr-defined]  # -- synthetic stub module
+    fake_tk.filedialog = fake_filedialog  # type: ignore[attr-defined]  # -- synthetic stub module
+    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
+    monkeypatch.setitem(sys.modules, "tkinter.filedialog", fake_filedialog)
+
+    assert pick_filesystem_path(kind="file", initial_dir=tmp_path) == "/tmp/tk_file.gguf"
+    assert pick_filesystem_path(kind="dir", initial_dir=tmp_path) == "/tmp/tk_dir"
+    assert len(destroyed) == 2
+
+    # _render_combo fallback to input_text when begin_combo is absent
+    stub_no_combo = SimpleNamespace(input_text=lambda _lbl, _cur, _sz: (True, "typed"))
+    assert _render_combo(stub_no_combo, "Model", "old", ["old", "new"]) == (True, "typed")
+
+    # _render_models_preset_bar without '*' section, cancel adding preset, and fallback selection
+    clicked: set[str] = {"b", "Cancel##cancel_preset"}
+    bar_imgui = SimpleNamespace(
+        button=lambda lbl: lbl in clicked,
+        same_line=lambda: None,
+        input_text=lambda _lbl, val, _sz: (False, val),
+    )
+    state = ConfigViewState(
+        active_file="models.ini",
+        sections={"a": {"model": "x"}, "b": {"model": "y"}},
+        selected_preset="missing",
+        adding_preset=True,
+        new_preset_name="draft",
+    )
+    active = _render_models_preset_bar(bar_imgui, state, read_only=False)
+    assert active == "b"
+    assert state.adding_preset is False
+    assert state.new_preset_name == ""
+
+    state.selected_preset = "missing"
+    clicked.clear()
+    assert _render_models_preset_bar(bar_imgui, state, read_only=True) == "a"
+
+    # _save_active_ini OSError handling
+    def _raise_oserror(_path: Path, _sections: dict[str, dict[str, str]]) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("llama_mcp_gui.views.config_view._write_ini_sections", _raise_oserror)
+    runner = _FakeRunner()
+    assert _save_active_ini(state, runner, tmp_path / "models.ini") is False  # type: ignore[arg-type]  # -- test runner stub
+    assert "disk full" in state.save_error
+
+    # _apply_pending_switch with pending_nav_view
+    state.pending_nav_view = "Dashboard"
+    state.unsaved_modal_open = True
+    _apply_pending_switch(state)
+    assert state.resolved_nav_view == "Dashboard"
+    assert state.pending_nav_view is None
+    assert state.unsaved_modal_open is False
