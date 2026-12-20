@@ -239,7 +239,8 @@ def run_gui_loop(
         raise RuntimeError("Failed to create GLFW window")
 
     glfw.make_context_current(window)
-    glfw.swap_interval(1)
+    if hasattr(glfw, "swap_interval"):
+        glfw.swap_interval(1)
 
     ctx = imgui.create_context()
     io = imgui.get_io()
@@ -311,7 +312,10 @@ def run_gui_loop(
             host_flags |= getattr(wf, flag_name, 0)
 
     frames = 0
-    loop_ctrl = IdleLoopController(idle_timeout_s=1.0 if max_frames is None else 0.001)
+    loop_ctrl = IdleLoopController(
+        idle_timeout_s=1.0 if max_frames is None else 0.001,
+        active_min_interval_s=(1.0 / 60.0) if max_frames is None else 0.0,
+    )
     _install_input_burst_callbacks(glfw, window, loop_ctrl)
     try:
         while not glfw.window_should_close(window):

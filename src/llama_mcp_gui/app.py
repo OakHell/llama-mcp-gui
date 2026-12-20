@@ -93,6 +93,7 @@ class IdleLoopController:
 
     idle_timeout_s: float = 1.0
     idle_slice_s: float = 0.016
+    active_min_interval_s: float = 1.0 / 60.0
     burst_frames: int = 4
     burst_frames_remaining: int = 4
     last_frame_ts: float = field(default_factory=time.monotonic)
@@ -135,6 +136,9 @@ class IdleLoopController:
             glfw_mod.poll_events()
             if self.burst_frames_remaining > 0:
                 self.burst_frames_remaining -= 1
+            elapsed = time.monotonic() - self.last_frame_ts
+            if self.active_min_interval_s > 0.0 and elapsed < self.active_min_interval_s:
+                time.sleep(self.active_min_interval_s - elapsed)
             now = time.monotonic()
             self.last_interval_s = max(0.0, now - self.last_frame_ts)
             self.last_frame_ts = now

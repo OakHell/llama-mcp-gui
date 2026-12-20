@@ -535,6 +535,13 @@ def test_idle_loop_controller_and_wake_ui() -> None:
         assert ctrl.burst_frames_remaining == 4
         assert sum(slept) == pytest.approx(ctrl.idle_slice_s)
 
+        # Active burst frame faster than 60 Hz sleeps the remainder of active_min_interval_s
+        slept.clear()
+        fake_now[0] += 0.002
+        assert ctrl.wait_or_poll(glfw_stub) is True
+        assert slept == [pytest.approx(ctrl.active_min_interval_s - 0.002)]
+        assert ctrl.last_interval_s == pytest.approx(ctrl.active_min_interval_s)
+
         # Throttled refresh <= 30 FPS: within 2.5s keeps previous displayed_fps and displayed_interval_ms
         ctrl.last_interval_s = 0.5  # 2.0 Hz (500ms)
         fake_now[0] += 1.0
