@@ -489,55 +489,66 @@ def test_idle_loop_controller_and_wake_ui() -> None:
     assert calls == ["poll", "poll", "poll", "poll"]
     assert ctrl.burst_frames_remaining == 0
 
-    # Next frame is idle with early wake -> uses wait_events_timeout(1.0) and resets burst to 4
-    assert ctrl.wait_or_poll(glfw_stub) is False
-    assert calls[-1] == "wait:1.0"
-    assert ctrl.burst_frames_remaining == 4
-
-    # Full idle timeout (no early event) -> stays IDLE (<=1 Hz) without resetting burst
+    # Repeated 0.000s early returns from wait_events_timeout() with no input do NOT reset burst
     fake_now = [100.0]
+    slept: list[float] = []
 
     def _advancing_monotonic() -> float:
         return fake_now[0]
 
-    class _TimeoutGlfwStub:
-        def poll_events(self) -> None:
-            calls.append("poll")
-
-        def wait_events_timeout(self, timeout: float) -> None:
-            calls.append(f"wait:{timeout}")
-            fake_now[0] += timeout
+    def _fake_sleep(secs: float) -> None:
+        slept.append(secs)
+        fake_now[0] += secs
 
     import llama_mcp_gui.app as app_mod
 
     orig_monotonic = app_mod.time.monotonic
+    orig_sleep = app_mod.time.sleep
     try:
         app_mod.time.monotonic = _advancing_monotonic  # type: ignore[assignment]  # -- deterministic clock in unit test
+        app_mod.time.sleep = _fake_sleep  # type: ignore[assignment]  # -- deterministic sleep in unit test
+        ctrl.last_frame_ts = fake_now[0]
         ctrl.burst_frames_remaining = 0
-        assert ctrl.wait_or_poll(_TimeoutGlfwStub()) is False
+
+        # Compositor returns in 0.000s -> sleeps remaining 1.0s, burst stays 0, rate stays ~1 Hz
+        assert ctrl.wait_or_poll(glfw_stub) is False
+        assert calls[-1] == "wait:1.0"
         assert ctrl.burst_frames_remaining == 0
+        assert slept == [pytest.approx(1.0)]
         label_1 = ctrl.status_label()
         assert "IDLE (<=1 Hz)" in label_1
+        assert ctrl.displayed_fps == pytest.approx(1.0)
+        assert ctrl.displayed_interval_ms == pytest.approx(1000.0)
 
-        # Throttled refresh <= 30 FPS: within 2.5s keeps previous displayed_fps
-        ctrl.last_interval_s = 0.5  # 2.0 Hz
+        # Second consecutive 0.000s return still does NOT reset burst
+        assert ctrl.wait_or_poll(glfw_stub) is False
+        assert ctrl.burst_frames_remaining == 0
+        assert len(slept) == 2
+
+        # Throttled refresh <= 30 FPS: within 2.5s keeps previous displayed_fps and displayed_interval_ms
+        ctrl.last_interval_s = 0.5  # 2.0 Hz (500ms)
         fake_now[0] += 1.0
         prev_fps = ctrl.displayed_fps
+        prev_ms = ctrl.displayed_interval_ms
         ctrl.status_label()
         assert ctrl.displayed_fps == prev_fps
+        assert ctrl.displayed_interval_ms == prev_ms
 
-        # After >= 2.5s, displayed_fps refreshes to 2.0 Hz
+        # After >= 2.5s, displayed_fps and displayed_interval_ms refresh to 2.0 Hz / 500.0ms
         fake_now[0] += 2.0
         ctrl.status_label()
         assert ctrl.displayed_fps == 2.0
+        assert ctrl.displayed_interval_ms == 500.0
 
         # Instant update when raw FPS > 30.0
         ctrl.last_interval_s = 1.0 / 60.0
         fake_now[0] += 0.1
         ctrl.status_label()
         assert ctrl.displayed_fps == pytest.approx(60.0)
+        assert ctrl.displayed_interval_ms == pytest.approx(1000.0 / 60.0)
     finally:
         app_mod.time.monotonic = orig_monotonic
+        app_mod.time.sleep = orig_sleep
 
     # Stays active while runner_running or streaming
     ctrl.burst_frames_remaining = 0

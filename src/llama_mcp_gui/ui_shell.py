@@ -287,7 +287,7 @@ def run_gui_loop(
             host_flags |= getattr(wf, flag_name, 0)
 
     frames = 0
-    loop_ctrl = IdleLoopController()
+    loop_ctrl = IdleLoopController(idle_timeout_s=1.0 if max_frames is None else 0.001)
     try:
         while not glfw.window_should_close(window):
             if max_frames is not None and frames >= max_frames:
@@ -311,6 +311,14 @@ def run_gui_loop(
             )
             impl.new_frame()
             imgui.new_frame()
+            delta = getattr(io, "mouse_delta", (0.0, 0.0))
+            if (
+                (delta[0] != 0.0 or delta[1] != 0.0)
+                or float(getattr(io, "mouse_wheel", 0.0)) != 0.0
+                or any(getattr(io, "mouse_down", ()))
+                or bool(getattr(io, "want_text_input", False))
+            ):
+                loop_ctrl.trigger_burst()
 
             win_w, win_h = glfw.get_window_size(window)
             if hasattr(imgui, "set_next_window_pos"):

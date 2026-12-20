@@ -98,6 +98,7 @@ class IdleLoopController:
     last_interval_s: float = 0.0
     last_was_active: bool = True
     displayed_fps: float = 0.0
+    displayed_interval_ms: float = 0.0
     last_fps_display_ts: float = 0.0
     fps_throttle_s: float = 2.5
 
@@ -139,15 +140,15 @@ class IdleLoopController:
             return True
 
         self.last_was_active = False
+        wait_start = time.monotonic()
         if hasattr(glfw_mod, "wait_events_timeout"):
-            wait_start = time.monotonic()
             glfw_mod.wait_events_timeout(self.idle_timeout_s)
-            wait_elapsed = time.monotonic() - wait_start
-            if wait_elapsed < self.idle_timeout_s * 0.9:
-                self.burst_frames_remaining = self.burst_frames
         else:
             glfw_mod.poll_events()
-            self.burst_frames_remaining = self.burst_frames
+        wait_elapsed = time.monotonic() - wait_start
+        remaining = self.idle_timeout_s - wait_elapsed
+        if remaining > 0.0 and self.burst_frames_remaining == 0:
+            time.sleep(remaining)
         now = time.monotonic()
         self.last_interval_s = max(0.0, now - self.last_frame_ts)
         self.last_frame_ts = now
@@ -181,8 +182,9 @@ class IdleLoopController:
             or (now - self.last_fps_display_ts) >= self.fps_throttle_s
         ):
             self.displayed_fps = raw_hz
+            self.displayed_interval_ms = self.last_interval_s * 1000.0
             self.last_fps_display_ts = now
-        return f"{mode} | {self.last_interval_s * 1000.0:.1f}ms ({self.displayed_fps:.1f} Hz)"
+        return f"{mode} | {self.displayed_interval_ms:.1f}ms ({self.displayed_fps:.1f} Hz)"
 
 
 def wake_ui(glfw_mod: Any | None = None) -> None:
