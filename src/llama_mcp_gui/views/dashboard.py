@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from llama_mcp_gui.bridge_client import BridgeCommandRunner, BridgeHttpPoller, CommandResult
+from llama_mcp_gui.desktop_install import install_desktop_entry
 
 
 @dataclass
@@ -70,6 +71,14 @@ def render_dashboard(
         head_str = ", ".join(f"{k}={v}" for k, v in sorted(snap.chain_head_info.items()))
         imgui_mod.text(f"Chain Head: {head_str}")
 
+    if snap.presets:
+        imgui_mod.separator()
+        imgui_mod.text("Preset Residency")
+        ordered = sorted(snap.presets.items(), key=lambda kv: (0 if kv[0] == "embed" else 1, kv[0]))
+        for name, status in ordered:
+            prefix = "[embed] " if name == "embed" else "  "
+            imgui_mod.text(f"{prefix}{name}: {status}")
+
     if snap.tenant_metrics:
         imgui_mod.separator()
         imgui_mod.text("Tenant / Residency Metrics")
@@ -92,7 +101,8 @@ def render_dashboard(
 
     imgui_mod.same_line()
     if imgui_mod.button("Install Desktop Entry"):
-        _dispatch(state, runner, "Install Desktop Entry", "llama-mcp-gui", ["--install-desktop", "--json"])
+        install_desktop_entry()
+        state.history.append("Install Desktop Entry: OK")
 
     imgui_mod.same_line()
     if imgui_mod.button("Run Doctor"):

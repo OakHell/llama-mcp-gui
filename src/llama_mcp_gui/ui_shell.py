@@ -425,7 +425,7 @@ def run_gui_loop(
                     elif active_view == "Dashboard":
                         render_dashboard(imgui, poller, runner, dashboard_state)
                     elif active_view == "Models":
-                        render_models_view(imgui, runner, models_state)
+                        render_models_view(imgui, runner, models_state, poller=poller)
                     elif active_view == "Config":
                         render_config_view(imgui, poller, runner, config_state)
                         if config_state.resolved_nav_view is not None:

@@ -291,7 +291,7 @@ def test_gui_loop_init_and_window_failures() -> None:
     assert bad_win_glfw.terminated is True
 
 
-def test_dashboard_renders_ready_standby_offline_and_actions() -> None:
+def test_dashboard_renders_ready_standby_offline_and_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     class _FakePoller:
         def __init__(self, snap: BridgeHealthSnapshot) -> None:
             self._snap = snap
@@ -318,7 +318,12 @@ def test_dashboard_renders_ready_standby_offline_and_actions() -> None:
     state = DashboardState()
 
     # READY
-    im_ready = _FakeImgui(clicked_buttons={"Refresh Health", "Warmup Model"})
+    desktop_installed: list[bool] = []
+    monkeypatch.setattr(
+        "llama_mcp_gui.views.dashboard.install_desktop_entry",
+        lambda: desktop_installed.append(True) or {"platform": "linux"},
+    )
+    im_ready = _FakeImgui(clicked_buttons={"Refresh Health", "Warmup Model", "Install Desktop Entry"})
     poller_ready: Any = _FakePoller(
         BridgeHealthSnapshot(
             live=True,
@@ -327,10 +332,13 @@ def test_dashboard_renders_ready_standby_offline_and_actions() -> None:
             chain_head_info={"seq": "1"},
             integrity_mode="chained",
             tenant_metrics={"llama_mcp_tenant_active_requests:default": 1.0},
+            presets={"embed": "loaded", "coder": "sleeping"},
         )
     )
     render_dashboard(im_ready, poller_ready, runner, state)
     assert any("STATUS: READY" in t for t in im_ready.texts)
+    assert any("[embed] embed: loaded" in t for t in im_ready.texts)
+    assert desktop_installed == [True]
     assert poller_ready.polled == 1
     assert runner.calls[0][0] == "llama-mcp-bridge"
 

@@ -73,6 +73,7 @@ class BridgeHealthSnapshot:
     chain_head_info: dict[str, str] = field(default_factory=dict)
     integrity_mode: str = ""
     tenant_metrics: dict[str, float] = field(default_factory=dict)
+    presets: dict[str, str] = field(default_factory=dict)
     metrics: list[PrometheusSample] = field(default_factory=list)
     error: str | None = None
     updated_at: float = 0.0
@@ -440,13 +441,14 @@ class BridgeHttpPoller:
         else:
             ps_info = self._check_ps_json()
             if ps_info is not None:
-                ps_mode, ps_pid = ps_info
+                ps_mode, ps_pid, ps_presets = ps_info
                 snap = BridgeHealthSnapshot(
                     live=True,
                     ready=ps_mode != "standby",
                     ready_reason=f"{ps_mode} (pid {ps_pid})" if ps_pid is not None else ps_mode,
                     mode=ps_mode,
                     pid=ps_pid,
+                    presets=ps_presets,
                     error=None,
                     updated_at=now,
                 )
@@ -498,7 +500,7 @@ class BridgeHttpPoller:
         except (FileNotFoundError, OSError, subprocess.SubprocessError):
             return None
 
-    def _check_ps_json(self) -> tuple[str, int | None] | None:
+    def _check_ps_json(self) -> tuple[str, int | None, dict[str, str]] | None:
         try:
             exe = resolve_bridge_binary("llama-mcp-ps", validate_schema=False)
             child_env = dict(os.environ)
@@ -523,16 +525,19 @@ class BridgeHttpPoller:
         elif isinstance(data, dict):
             if data.get("healthy") is True:
                 digest = str(data.get("digest") or "").lower()
-                presets = data.get("presets")
-                presets_idle = (
-                    isinstance(presets, dict)
-                    and bool(presets)
-                    and all(str(v).lower() in {"sleeping", "unloaded", "standby", "idle"} for v in presets.values())
+                raw_presets = data.get("presets")
+                presets_map = (
+                    {str(k): str(v) for k, v in raw_presets.items()}
+                    if isinstance(raw_presets, dict)
+                    else {}
+                )
+                presets_idle = bool(presets_map) and all(
+                    v.lower() in {"sleeping", "unloaded", "standby", "idle"} for v in presets_map.values()
                 )
                 raw_pid = data.get("pid")
                 pid = int(raw_pid) if isinstance(raw_pid, int) or (isinstance(raw_pid, str) and raw_pid.isdigit()) else None
                 is_standby = presets_idle or digest in {"sleeping", "standby", "idle"}
-                return ("standby" if is_standby else "service"), pid
+                return ("standby" if is_standby else "service"), pid, presets_map
             if isinstance(data.get("processes"), list):
                 entries = [e for e in data["processes"] if isinstance(e, dict)]
             elif data.get("running") or data.get("pid") is not None:
@@ -549,7 +554,7 @@ class BridgeHttpPoller:
                 continue
             mode = "service" if status == "service" else ("standby" if status == "standby" else "stdio")
             if pid is not None or entry.get("running") or status in {"running", "online", "service", "standby"}:
-                return mode, pid
+                return mode, pid, {}
         return None
 
     def _find_bridge_process_pid(self, *, platform: str | None = None) -> int | None:

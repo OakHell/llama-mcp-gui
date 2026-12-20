@@ -208,7 +208,7 @@ def test_chat_ipc_client_roundtrip_and_eof(tmp_path: Path) -> None:
     types = [ev.get("type") for ev in collected]
     assert "parse_error" in types
     echoes = [ev["payload"] for ev in collected if ev.get("type") == "echo"]
-    assert echoes[0] == {"type": "prompt", "text": "@a.py hello"}
+    assert echoes[0] == {"cmd": "prompt", "text": "@a.py hello"}
     assert echoes[1] == {"cmd": "preset", "preset": "coder"}
     assert echoes[2] == {"cmd": "ctx", "ctx_size": 4096}
 
@@ -358,6 +358,7 @@ def test_http_404_falls_back_to_ps_json_and_standby(monkeypatch: pytest.MonkeyPa
     assert snap_sleep.live is True
     assert snap_sleep.ready is False
     assert snap_sleep.mode == "standby"
+    assert snap_sleep.presets == {"digest": "sleeping", "coder": "unloaded"}
 
     # Case 2: HTTP 404 with no CLI fallback still reports live standby (not offline)
     monkeypatch.setattr(

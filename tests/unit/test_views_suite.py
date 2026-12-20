@@ -195,8 +195,19 @@ def test_models_view_actions() -> None:
     assert runner.calls == [("llama-mcp-models", ["list", "--json", "--no-prompt"])]
 
     im2 = _StubImgui(clicked_buttons={"Run Hardware Profiler"})
-    render_models_view(im2, runner, state)
-    assert runner.calls[-1] == ("llama-mcp-models", ["--profile", "--json", "--no-prompt"])
+    poller: Any = _FakePoller(
+        BridgeHealthSnapshot(
+            live=True,
+            ready=False,
+            ready_reason="standby",
+            mode="standby",
+            presets={"embed": "loaded", "coder": "sleeping"},
+        )
+    )
+    render_models_view(im2, runner, state, poller=poller)
+    assert runner.calls[-1] == ("llama-mcp-install", ["--profile", "--json", "--no-prompt"])
+    assert any("[embed] embed: loaded" in t for t in im2.texts)
+    assert any("coder: sleeping" in t for t in im2.texts)
 
 
 def test_config_view_lock_and_actions() -> None:

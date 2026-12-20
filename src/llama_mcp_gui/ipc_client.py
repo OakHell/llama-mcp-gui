@@ -81,7 +81,7 @@ class ChatIpcClient:
         if files:
             prefix = " ".join(f"@{f}" for f in files)
             text = f"{prefix} {text}"
-        self.send_raw({"type": "prompt", "text": text})
+        self.send_raw({"cmd": "prompt", "text": text})
 
     def set_preset(self, preset: str) -> None:
         """Switch the active ``llama-mcp-chat`` preset."""
