@@ -546,7 +546,8 @@ def test_debug_drawer_splitter_clamps_height() -> None:
             self.io.mouse_delta = (0.0, delta_y)
             self._last_invisible = False
 
-        def invisible_button(self, label: str, _size: tuple[float, float]) -> bool:
+        def invisible_button(self, label: str, size: tuple[float, float]) -> bool:
+            assert size[0] > 0.0 and size[1] > 0.0
             self._last_invisible = label == "##debug_splitter"
             return False
 

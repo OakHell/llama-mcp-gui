@@ -342,13 +342,13 @@ def test_http_404_falls_back_to_ps_json_and_standby(monkeypatch: pytest.MonkeyPa
         lambda name, **_kw: Path(f"/usr/bin/{name}"),
     )
 
-    # Case 1: llama-mcp-ps --json reports healthy + sleeping -> standby
+    # Case 1: llama-mcp-ps --json reports healthy + sleeping presets -> standby
     def _fake_ps_sleeping(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         if "llama-mcp-ps" in cmd[0]:
             return subprocess.CompletedProcess(
                 cmd,
                 0,
-                stdout='{"healthy": true, "digest": "sleeping"}',
+                stdout='{"healthy": true, "presets": {"digest": "sleeping", "coder": "unloaded"}}',
                 stderr="",
             )
         return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
@@ -370,3 +370,16 @@ def test_http_404_falls_back_to_ps_json_and_standby(monkeypatch: pytest.MonkeyPa
     assert snap_404.ready is False
     assert snap_404.mode == "standby"
     assert snap_404.ready_reason == "http_404"
+
+    # Case 3: URLError / connection refused + failing CLI fallbacks still strictly reports OFFLINE
+    import urllib.error
+
+    def _raise_urlerror(_path: str) -> tuple[int, str]:
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(poller, "_get_text", _raise_urlerror)
+    monkeypatch.setattr(poller, "_find_bridge_process_pid", lambda: None)
+    snap_offline = poller.poll_once()
+    assert snap_offline.live is False
+    assert snap_offline.ready is False
+    assert snap_offline.mode == "offline"

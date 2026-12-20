@@ -95,14 +95,47 @@ def _format_cli_log(runner: BridgeCommandRunner) -> str:
     return "\n".join(lines)
 
 
+def _render_drawer_splitter(
+    imgui: Any,
+    io: Any,
+    splitter_id: str,
+    current_height: float,
+    *,
+    win_w: float,
+    win_h: float,
+) -> float:
+    """Render a full-width 6px top drag handle that resizes a bottom drawer upward."""
+    max_h = max(120.0, float(win_h) * 0.6)
+    height = max(80.0, min(current_height, max_h))
+    if hasattr(imgui, "invisible_button"):
+        avail_w = (
+            float(imgui.get_content_region_avail()[0])
+            if hasattr(imgui, "get_content_region_avail")
+            else float(win_w)
+        )
+        width = max(1.0, avail_w if avail_w > 0.0 else float(win_w))
+        imgui.invisible_button(splitter_id, (width, 6.0))
+        hovered = hasattr(imgui, "is_item_hovered") and bool(imgui.is_item_hovered())
+        active = hasattr(imgui, "is_item_active") and bool(imgui.is_item_active())
+        if (hovered or active) and hasattr(imgui, "set_mouse_cursor"):
+            mc = getattr(imgui, "MouseCursor", None)
+            if mc is not None and hasattr(mc, "RESIZE_NS"):
+                imgui.set_mouse_cursor(mc.RESIZE_NS)
+        if active:
+            delta = getattr(io, "mouse_delta", (0.0, 0.0))
+            height = max(80.0, min(height - float(delta[1]), max_h))
+    return height
+
+
 def _render_cli_drawer(
     imgui: Any,
     runner: BridgeCommandRunner,
     mono_font: Any = None,
     font_size: float = 0.0,
     cached_state: dict[str, Any] | None = None,
+    height: float = 220.0,
 ) -> None:
-    if imgui.begin_child("cli_terminal_drawer", size=(0.0, 220.0), child_flags=imgui.ChildFlags.BORDERS):
+    if imgui.begin_child("cli_terminal_drawer", size=(0.0, height), child_flags=imgui.ChildFlags.BORDERS):
         entries = runner.history(limit=50)
         count = len(entries)
         if cached_state is not None and cached_state.get("count") == count and "text" in cached_state:
@@ -216,6 +249,7 @@ def run_gui_loop(
     active_view = "Chat"
     poller_enabled = True
     cli_drawer_open = False
+    cli_drawer_height = 220.0
     debug_drawer_open = False
     debug_drawer_height = 180.0
     cli_log_cache: dict[str, Any] = {"count": -1, "text": ""}
@@ -297,11 +331,12 @@ def run_gui_loop(
                 imgui.push_font(active_font, scaled_size)
 
             if imgui.begin("##llama_mcp_host", flags=host_flags):
-                max_debug_h = max(120.0, float(win_h) * 0.6)
-                debug_drawer_height = max(80.0, min(debug_drawer_height, max_debug_h))
+                max_drawer_h = max(120.0, float(win_h) * 0.6)
+                cli_drawer_height = max(80.0, min(cli_drawer_height, max_drawer_h))
+                debug_drawer_height = max(80.0, min(debug_drawer_height, max_drawer_h))
                 footer_h = (
                     34.0
-                    + (224.0 if cli_drawer_open else 0.0)
+                    + ((cli_drawer_height + 10.0) if cli_drawer_open else 0.0)
                     + ((debug_drawer_height + 10.0) if (debug and debug_drawer_open) else 0.0)
                 )
                 # 1. Left Navigation Rail (220px fixed width)
@@ -319,7 +354,7 @@ def run_gui_loop(
                             "ONLINE (SERVICE)"
                             if snap.mode == "service"
                             else (
-                                "STANDBY (AUTO-SPAWN)"
+                                "ONLINE (STANDBY)"
                                 if snap.mode == "standby"
                                 else ("ONLINE (HTTP)" if (snap.live and snap.ready) else "OFFLINE")
                             )
@@ -374,20 +409,32 @@ def run_gui_loop(
                 imgui.end_child()
 
                 if cli_drawer_open:
+                    cli_drawer_height = _render_drawer_splitter(
+                        imgui,
+                        io,
+                        "##cli_splitter",
+                        cli_drawer_height,
+                        win_w=float(win_w),
+                        win_h=float(win_h),
+                    )
                     _render_cli_drawer(
                         imgui,
                         runner,
                         mono_font=loaded_fonts.mono_font,
                         font_size=scaled_size,
                         cached_state=cli_log_cache,
+                        height=cli_drawer_height,
                     )
 
                 if debug and debug_drawer_open:
-                    if hasattr(imgui, "invisible_button"):
-                        imgui.invisible_button("##debug_splitter", (0.0, 6.0))
-                        if hasattr(imgui, "is_item_active") and imgui.is_item_active():
-                            delta = getattr(io, "mouse_delta", (0.0, 0.0))
-                            debug_drawer_height = max(80.0, min(debug_drawer_height - float(delta[1]), max_debug_h))
+                    debug_drawer_height = _render_drawer_splitter(
+                        imgui,
+                        io,
+                        "##debug_splitter",
+                        debug_drawer_height,
+                        win_w=float(win_w),
+                        win_h=float(win_h),
+                    )
                     if imgui.begin_child(
                         "debug_drawer",
                         size=(0.0, debug_drawer_height),

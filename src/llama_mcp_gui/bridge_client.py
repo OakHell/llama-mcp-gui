@@ -523,9 +523,16 @@ class BridgeHttpPoller:
         elif isinstance(data, dict):
             if data.get("healthy") is True:
                 digest = str(data.get("digest") or "").lower()
+                presets = data.get("presets")
+                presets_idle = (
+                    isinstance(presets, dict)
+                    and bool(presets)
+                    and all(str(v).lower() in {"sleeping", "unloaded", "standby", "idle"} for v in presets.values())
+                )
                 raw_pid = data.get("pid")
                 pid = int(raw_pid) if isinstance(raw_pid, int) or (isinstance(raw_pid, str) and raw_pid.isdigit()) else None
-                return ("standby" if digest in {"sleeping", "standby", "idle"} else "service"), pid
+                is_standby = presets_idle or digest in {"sleeping", "standby", "idle"}
+                return ("standby" if is_standby else "service"), pid
             if isinstance(data.get("processes"), list):
                 entries = [e for e in data["processes"] if isinstance(e, dict)]
             elif data.get("running") or data.get("pid") is not None:
