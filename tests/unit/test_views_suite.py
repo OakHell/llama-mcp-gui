@@ -49,7 +49,8 @@ class _StubImgui:
     def button(self, label: str) -> bool:
         return label in self.clicked_buttons
 
-    def input_text(self, label: str, value: str, _buf_size: int = 256) -> tuple[bool, str]:
+    def input_text(self, label: str, value: str, flags: int = 0) -> tuple[bool, str]:
+        assert flags == 0, f"Unexpected InputTextFlags {flags!r} for {label!r}"
         if label in self.text_overrides:
             return (True, self.text_overrides[label])
         return (False, value)
@@ -383,8 +384,9 @@ def test_config_view_interactive_ini_editing_and_undo(
         def begin_combo(self, _label: str, _preview: str) -> bool:
             return True
 
-        def selectable(self, label: str, _selected: bool) -> bool:
-            return label in {"stingy", "Custom key..."}
+        def selectable(self, label: str, selected: bool = False) -> tuple[bool, bool]:
+            clicked = label in {"stingy", "Custom key..."}
+            return clicked, selected or clicked
 
         def end_combo(self) -> None:
             return None
@@ -401,7 +403,8 @@ def test_config_view_interactive_ini_editing_and_undo(
                 return True, 9090
             return False, val
 
-        def input_text(self, label: str, val: str, _buf: int) -> tuple[bool, str]:
+        def input_text(self, label: str, val: str, flags: int = 0) -> tuple[bool, str]:
+            assert flags == 0, f"Unexpected InputTextFlags {flags!r} for {label!r}"
             if label.startswith("host"):
                 return True, "0.0.0.0"
             if label == "##new_preset_name":
@@ -575,7 +578,7 @@ def test_config_view_os_independent_helpers(
     assert len(destroyed) == 2
 
     # _render_combo fallback to input_text when begin_combo is absent
-    stub_no_combo = SimpleNamespace(input_text=lambda _lbl, _cur, _sz: (True, "typed"))
+    stub_no_combo = SimpleNamespace(input_text=lambda _lbl, _cur, flags=0: (True, "typed"))
     assert _render_combo(stub_no_combo, "Model", "old", ["old", "new"]) == (True, "typed")
 
     # _render_models_preset_bar without '*' section, cancel adding preset, and fallback selection
@@ -583,7 +586,7 @@ def test_config_view_os_independent_helpers(
     bar_imgui = SimpleNamespace(
         button=lambda lbl: lbl in clicked,
         same_line=lambda: None,
-        input_text=lambda _lbl, val, _sz: (False, val),
+        input_text=lambda _lbl, val, flags=0: (False, val),
     )
     state = ConfigViewState(
         active_file="models.ini",
@@ -647,9 +650,10 @@ def test_config_view_strict_schema_presets_and_tools_policy(
         def begin_combo(self, _lbl: str, _cur: str) -> bool:
             return True
 
-        def selectable(self, opt: str, _selected: bool) -> bool:
+        def selectable(self, opt: str, selected: bool = False) -> tuple[bool, bool]:
             seen_combo_opts.append(opt)
-            return opt == self.select_opt
+            clicked = opt == self.select_opt
+            return clicked, selected or clicked
 
         def end_combo(self) -> None:
             pass
@@ -666,7 +670,8 @@ def test_config_view_strict_schema_presets_and_tools_policy(
         def separator(self) -> None:
             pass
 
-        def input_text(self, lbl: str, val: str, _sz: int) -> tuple[bool, str]:
+        def input_text(self, lbl: str, val: str, flags: int = 0) -> tuple[bool, str]:
+            assert flags == 0, f"Unexpected InputTextFlags {flags!r} for {lbl!r}"
             if self.typed_val and "add_val" in lbl and val != self.typed_val:
                 return True, self.typed_val
             return False, val

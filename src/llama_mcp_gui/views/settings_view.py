@@ -92,7 +92,7 @@ def render_settings_view(
         effective_rgb = state.preview_accent_rgb or state.prefs.accent_rgb
         apply_modern_theme(imgui_mod, accent_rgb=effective_rgb)
 
-        changed_hex, new_hex = imgui_mod.input_text("Custom Hex (#RRGGBB)", state.hex_input, 16)
+        changed_hex, new_hex = imgui_mod.input_text("Custom Hex (#RRGGBB)", state.hex_input)
         if changed_hex:
             state.hex_input = new_hex
         imgui_mod.same_line()

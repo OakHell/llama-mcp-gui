@@ -111,7 +111,7 @@ def render_chat_view(
 
     if has_item_width:
         imgui_mod.push_item_width(max(160.0, avail_w * 0.55))
-    changed_att, new_att = imgui_mod.input_text("@file", state.attachment_path, 256)
+    changed_att, new_att = imgui_mod.input_text("@file", state.attachment_path)
     if has_item_width:
         imgui_mod.pop_item_width()
     if changed_att:
@@ -141,7 +141,7 @@ def render_chat_view(
     # Responsive bottom composer bar
     if has_item_width:
         imgui_mod.push_item_width(max(180.0, avail_w - 90.0))
-    changed_prompt, new_prompt = imgui_mod.input_text("##prompt_input", state.prompt_input, 1024)
+    changed_prompt, new_prompt = imgui_mod.input_text("##prompt_input", state.prompt_input)
     if has_item_width:
         imgui_mod.pop_item_width()
     if changed_prompt:

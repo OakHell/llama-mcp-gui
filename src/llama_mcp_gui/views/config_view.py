@@ -331,19 +331,20 @@ def _render_combo(imgui_mod: Any, label: str, current: str, options: list[str]) 
         new_val = current
         if imgui_mod.begin_combo(label, current or "(none)"):
             for opt in options:
-                if imgui_mod.selectable(opt or "(none)", opt == current):
+                clicked, _ = imgui_mod.selectable(opt or "(none)", opt == current)
+                if clicked:
                     new_val = opt
                     changed = opt != current
             imgui_mod.end_combo()
         return changed, new_val
-    changed, new_str = imgui_mod.input_text(label, current, 256)
+    changed, new_str = imgui_mod.input_text(label, current)
     return bool(changed), str(new_str)
 
 
 def _render_modalities(imgui_mod: Any, widget_id: str, value: str) -> tuple[bool, str]:
     """Render multi-select checkboxes for VALID_MODALITIES."""
     if not hasattr(imgui_mod, "checkbox"):
-        changed, new_str = imgui_mod.input_text(widget_id, value, 256)
+        changed, new_str = imgui_mod.input_text(widget_id, value)
         return bool(changed), str(new_str)
     selected = {m.strip().lower() for m in value.split(",") if m.strip()}
     changed = False
@@ -403,7 +404,7 @@ def _render_ini_field(
         changed, new_int = imgui_mod.input_int(widget_id, int(stripped))
         return bool(changed), str(new_int)
 
-    changed, new_str = imgui_mod.input_text(widget_id, value, 256)
+    changed, new_str = imgui_mod.input_text(widget_id, value)
     return bool(changed), str(new_str)
 
 
@@ -465,7 +466,7 @@ def _render_add_setting_bar(
 
         imgui_mod.same_line()
         _set_responsive_width(imgui_mod, 0.45)
-        cv, nv = imgui_mod.input_text(f"##add_val_{slot}", cur_val, 128)
+        cv, nv = imgui_mod.input_text(f"##add_val_{slot}", cur_val)
         if cv:
             state.add_val[slot] = nv
 
@@ -481,14 +482,14 @@ def _render_add_setting_bar(
 
     cur_key = state.add_custom_key.get(slot, "")
     _set_responsive_width(imgui_mod, 0.35)
-    ck, nk = imgui_mod.input_text(f"##add_key_{slot}", cur_key, 64)
+    ck, nk = imgui_mod.input_text(f"##add_key_{slot}", cur_key)
     if ck:
         state.add_custom_key[slot] = nk
         cur_key = nk
 
     imgui_mod.same_line()
     _set_responsive_width(imgui_mod, 0.45)
-    cv, nv = imgui_mod.input_text(f"##add_val_{slot}", cur_val, 128)
+    cv, nv = imgui_mod.input_text(f"##add_val_{slot}", cur_val)
     if cv:
         state.add_val[slot] = nv
 
@@ -587,7 +588,7 @@ def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_on
 
         if state.adding_preset:
             _set_responsive_width(imgui_mod, 0.45)
-            changed_name, new_name = imgui_mod.input_text("##new_preset_name", state.new_preset_name, 64)
+            changed_name, new_name = imgui_mod.input_text("##new_preset_name", state.new_preset_name)
             if changed_name:
                 state.new_preset_name = new_name
             imgui_mod.same_line()
@@ -741,7 +742,7 @@ def render_config_view(
     else:
         if state.active_file == "tools.ini" and not read_only:
             _set_responsive_width(imgui_mod, 0.45)
-            c_s, n_s = imgui_mod.input_text("##new_tools_section", state.new_section_name, 64)
+            c_s, n_s = imgui_mod.input_text("##new_tools_section", state.new_section_name)
             if c_s:
                 state.new_section_name = n_s
             imgui_mod.same_line()
