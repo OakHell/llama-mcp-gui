@@ -617,3 +617,144 @@ def test_config_view_os_independent_helpers(
     assert state.resolved_nav_view == "Dashboard"
     assert state.pending_nav_view is None
     assert state.unsaved_modal_open is False
+
+
+def test_config_view_strict_schema_presets_and_tools_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from llama_mcp_gui.views.config_view import (
+        EXAMPLE_TOOLS_INI,
+        PRESET_ACCESS_OPTIONS,
+        _render_add_setting_bar,
+        _render_ini_field,
+        _render_models_preset_bar,
+        _required_keys_for,
+    )
+
+    # gui-cfg-4: EXAMPLE_TOOLS_INI includes [policy] and preset_access renders as combo
+    assert EXAMPLE_TOOLS_INI["policy"]["preset_access"] == "explicit_opt_in"
+    assert _required_keys_for("tools.ini", "policy") == frozenset({"preset_access"})
+    seen_combo_opts: list[str] = []
+
+    class _ComboImgui:
+        def __init__(self, click_btns: set[str], select_opt: str = "", typed_val: str = "") -> None:
+            self.click_btns = click_btns
+            self.select_opt = select_opt
+            self.typed_val = typed_val
+            self.buttons_rendered: list[str] = []
+
+        def begin_combo(self, _lbl: str, _cur: str) -> bool:
+            return True
+
+        def selectable(self, opt: str, _selected: bool) -> bool:
+            seen_combo_opts.append(opt)
+            return opt == self.select_opt
+
+        def end_combo(self) -> None:
+            pass
+
+        def same_line(self) -> None:
+            pass
+
+        def text(self, _t: str) -> None:
+            pass
+
+        def text_colored(self, _c: object, _t: str) -> None:
+            pass
+
+        def separator(self) -> None:
+            pass
+
+        def input_text(self, lbl: str, val: str, _sz: int) -> tuple[bool, str]:
+            if self.typed_val and "add_val" in lbl and val != self.typed_val:
+                return True, self.typed_val
+            return False, val
+
+        def button(self, lbl: str) -> bool:
+            self.buttons_rendered.append(lbl)
+            return lbl in self.click_btns
+
+    changed, new_pa = _render_ini_field(
+        _ComboImgui(set(), select_opt="safe_by_default"),
+        "policy",
+        "preset_access",
+        "explicit_opt_in",
+        read_only=False,
+        active_file="tools.ini",
+        all_presets=[],
+        embed_presets=[],
+    )
+    assert changed is True
+    assert new_pa == "safe_by_default"
+    assert all(opt in seen_combo_opts for opt in PRESET_ACCESS_OPTIONS)
+
+    # gui-cfg-1: strict bridge.ini [tools] schema dropdown adds custom_tools_enabled and stops when exhausted
+    bridge_state = ConfigViewState(active_file="bridge.ini")
+    tools_sec: dict[str, str] = {}
+    _render_add_setting_bar(
+        _ComboImgui({"Add##add_btn_bridge.ini::tools"}, select_opt="custom_tools_enabled", typed_val="true"),
+        bridge_state,
+        "tools",
+        tools_sec,
+    )
+    assert tools_sec == {"custom_tools_enabled": "true"}
+    # Exhausted strict section renders no Add button
+    exhausted_imgui = _ComboImgui(set())
+    _render_add_setting_bar(exhausted_imgui, bridge_state, "tools", tools_sec)
+    assert exhausted_imgui.buttons_rendered == []
+
+    # gui-cfg-3: suggestion button works without is_item_active(), then Add mutates items
+    models_state = ConfigViewState(active_file="models.ini")
+    preset_items: dict[str, str] = {"model": "a.gguf"}
+    _render_add_setting_bar(
+        _ComboImgui({"ctx_size##suggest_models.ini::coder_ctx_size"}),
+        models_state,
+        "coder",
+        preset_items,
+    )
+    assert models_state.add_custom_key["models.ini::coder"] == "ctx_size"
+    _render_add_setting_bar(
+        _ComboImgui({"Add##add_btn_models.ini::coder"}, typed_val="8192"),
+        models_state,
+        "coder",
+        preset_items,
+    )
+    assert preset_items["ctx_size"] == "8192"
+
+    # gui-cfg-2: + New Preset empty & duplicate error messages
+    preset_state = ConfigViewState(
+        active_file="models.ini",
+        sections={"*": {}, "coder": {"model": "a.gguf"}},
+        adding_preset=True,
+        new_preset_name="",
+    )
+    _render_models_preset_bar(_ComboImgui({"Create##create_preset"}), preset_state, read_only=False)
+    assert "empty" in preset_state.save_error.lower()
+    preset_state.new_preset_name = "coder"
+    _render_models_preset_bar(_ComboImgui({"Create##create_preset"}), preset_state, read_only=False)
+    assert "already exists" in preset_state.save_error.lower()
+
+    # gui-cfg-2 & gui-cfg-3: tools.ini Add Section auto-seeds [policy], rejects empty/dup, and protects [policy] from Delete Section
+    monkeypatch.setattr("llama_mcp_gui.views.config_view.resolve_bridge_workspace", lambda: tmp_path)
+    poller = _FakePoller(BridgeHealthSnapshot(live=True, ready=True, ready_reason="OK"))
+    runner = _FakeRunner()
+    tools_state = ConfigViewState(active_file="tools.ini", loaded_path=tmp_path / "tools.ini")
+
+    # Empty section name -> error
+    render_config_view(_ComboImgui({"Add Section##add_tools_sec"}), poller, runner, tools_state)  # type: ignore[arg-type]  # -- test stubs
+    assert "empty" in tools_state.save_error.lower()
+
+    # Valid section name -> auto-seeds [policy] and adds [tool:lint]
+    tools_state.new_section_name = "lint"
+    imgui_add = _ComboImgui({"Add Section##add_tools_sec"})
+    render_config_view(imgui_add, poller, runner, tools_state)  # type: ignore[arg-type]  # -- test stubs
+    assert tools_state.sections["policy"] == {"preset_access": "explicit_opt_in"}
+    assert "tool:lint" in tools_state.sections
+    assert "Delete Section##del_sec_policy" not in imgui_add.buttons_rendered
+    assert "Delete Section##del_sec_tool:lint" in imgui_add.buttons_rendered
+
+    # Duplicate section name -> error
+    tools_state.new_section_name = "lint"
+    render_config_view(_ComboImgui({"Add Section##add_tools_sec"}), poller, runner, tools_state)  # type: ignore[arg-type]  # -- test stubs
+    assert "already exists" in tools_state.save_error.lower()

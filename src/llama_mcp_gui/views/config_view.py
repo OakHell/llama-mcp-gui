@@ -23,6 +23,7 @@ INI_FILES: tuple[str, ...] = ("bridge.ini", "models.ini", "tools.ini")
 PATH_KEYS: frozenset[str] = frozenset({"model", "mmproj", "lora", "draft_model", "models_dir", "cache_dir"})
 DIR_PATH_KEYS: frozenset[str] = frozenset({"models_dir", "cache_dir"})
 RESIDENCY_OPTIONS: tuple[str, ...] = ("stingy", "moderate", "snappy")
+PRESET_ACCESS_OPTIONS: tuple[str, ...] = ("explicit_opt_in", "safe_by_default")
 SYSTEM_DERIVED_KEYS: frozenset[str] = frozenset(
     {"schema_version", "pdf_renderer", "svg_renderer", "search_backend"}
 )
@@ -33,15 +34,46 @@ SECTION_SCHEMA_KEYS: dict[str, dict[str, tuple[str, ...]]] = {
         "bridge": (
             "host",
             "port",
-            "residency",
+            "models_dir",
+            "models_ini",
+            "llama_server_bin",
+            "server_log",
+            "api_key",
+            "metrics_port",
+            "verify_signatures",
             "auto_spawn",
+            "residency",
             "models_max",
             "sleep_idle_seconds",
             "fallback_on_oom",
-            "embeddings_preset",
+            "enterprise_mode",
+            "integrity_mode",
+            "min_integrity_mode",
+            "audit_enabled",
+            "audit_log",
+            "audit_max_bytes",
+            "audit_backups",
+            "shared_models_dir",
+            "tenant",
+            "allowed_presets",
+            "warmup_presets",
+            "startup_timeout_seconds",
+            "health_timeout_s",
+            "request_timeout_s",
             "max_tokens",
             "timeout",
+            "max_images",
+            "max_total_chars",
+            "embeddings_preset",
+            "use_gitignore",
+            "include",
+            "ignore",
+            "gitignore_paths",
+            "sandbox_root",
+            "max_file_bytes",
+            "log_format",
         ),
+        "tools": ("custom_tools_enabled",),
     },
     "models.ini": {
         "*": (
@@ -79,6 +111,7 @@ SECTION_SCHEMA_KEYS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "tools.ini": {
+        "policy": ("preset_access",),
         "__default__": (
             "command",
             "args_template",
@@ -88,6 +121,7 @@ SECTION_SCHEMA_KEYS: dict[str, dict[str, tuple[str, ...]]] = {
             "max_output_bytes",
             "enabled",
             "allow_write",
+            "allowed_presets",
         ),
     },
 }
@@ -97,7 +131,11 @@ def _schema_keys_for(active_file: str, section: str) -> tuple[str, ...]:
     file_map = SECTION_SCHEMA_KEYS.get(active_file, {})
     return file_map.get(section, file_map.get("__default__", ()))
 
+
 EXAMPLE_TOOLS_INI: dict[str, dict[str, str]] = {
+    "policy": {
+        "preset_access": "explicit_opt_in",
+    },
     "tool:git_status": {
         "command": "git",
         "args_template": '["status", "--short"]',
@@ -105,7 +143,7 @@ EXAMPLE_TOOLS_INI: dict[str, dict[str, str]] = {
         "timeout_sec": "10",
         "enabled": "true",
         "allow_write": "false",
-    }
+    },
 }
 
 
@@ -346,6 +384,8 @@ def _render_ini_field(
     widget_id = f"{key}##{section}.{key}"
     if active_file == "bridge.ini" and key == "residency":
         return _render_combo(imgui_mod, widget_id, value, list(RESIDENCY_OPTIONS))
+    if active_file == "tools.ini" and key == "preset_access":
+        return _render_combo(imgui_mod, widget_id, value, list(PRESET_ACCESS_OPTIONS))
     if key in {"embeddings_preset", "embeddings-preset"}:
         return _render_combo(imgui_mod, widget_id, value, ["", *embed_presets])
     if key == "fallback-preset":
@@ -380,6 +420,8 @@ def _required_keys_for(active_file: str, section: str) -> frozenset[str]:
     if active_file == "models.ini" and section != "*":
         return frozenset({"model"})
     if active_file == "tools.ini":
+        if section == "policy":
+            return frozenset({"preset_access"})
         return frozenset({"command"})
     return frozenset()
 
@@ -397,20 +439,52 @@ def _render_add_setting_bar(
     section: str,
     items: dict[str, str],
 ) -> None:
-    """Render bottom per-section + Add Setting row with live fuzzy key suggestions."""
+    """Render bottom per-section + Add Setting row with strict schema dropdown or fuzzy suggestions."""
     slot = f"{state.active_file}::{section}"
     schema_keys = _schema_keys_for(state.active_file, section)
     avail_keys = [k for k in schema_keys if k not in items]
+    strict_schema = state.active_file == "bridge.ini" or (
+        state.active_file == "tools.ini" and section == "policy"
+    )
 
-    cur_key = state.add_custom_key.get(slot, "")
     cur_val = state.add_val.get(slot, "")
 
+    if strict_schema:
+        if not avail_keys:
+            return
+        selected = state.add_selected_schema.get(slot, "")
+        if selected not in avail_keys:
+            selected = avail_keys[0]
+            state.add_selected_schema[slot] = selected
+
+        _set_responsive_width(imgui_mod, 0.35)
+        ck, nk = _render_combo(imgui_mod, f"##add_key_{slot}", selected, avail_keys)
+        if ck and nk in avail_keys:
+            state.add_selected_schema[slot] = nk
+            selected = nk
+
+        imgui_mod.same_line()
+        _set_responsive_width(imgui_mod, 0.45)
+        cv, nv = imgui_mod.input_text(f"##add_val_{slot}", cur_val, 128)
+        if cv:
+            state.add_val[slot] = nv
+
+        imgui_mod.same_line()
+        if imgui_mod.button(f"Add##add_btn_{slot}"):
+            effective_key = state.add_selected_schema.get(slot, "").strip()
+            if effective_key in avail_keys:
+                items[effective_key] = state.add_val.get(slot, "")
+                state.add_selected_schema.pop(slot, None)
+                state.add_val[slot] = ""
+                state.save_error = ""
+        return
+
+    cur_key = state.add_custom_key.get(slot, "")
     _set_responsive_width(imgui_mod, 0.35)
     ck, nk = imgui_mod.input_text(f"##add_key_{slot}", cur_key, 64)
     if ck:
         state.add_custom_key[slot] = nk
         cur_key = nk
-    key_active = hasattr(imgui_mod, "is_item_active") and bool(imgui_mod.is_item_active())
 
     imgui_mod.same_line()
     _set_responsive_width(imgui_mod, 0.45)
@@ -422,15 +496,12 @@ def _render_add_setting_bar(
     if imgui_mod.button(f"Add##add_btn_{slot}"):
         effective_key = state.add_custom_key.get(slot, "").strip()
         if effective_key:
-            if state.active_file == "bridge.ini" and effective_key not in schema_keys:
-                state.save_error = f"Unknown bridge.ini key for [{section}]: {effective_key}"
-            else:
-                items[effective_key] = state.add_val.get(slot, "")
-                state.add_custom_key[slot] = ""
-                state.add_val[slot] = ""
-                state.save_error = ""
+            items[effective_key] = state.add_val.get(slot, "")
+            state.add_custom_key[slot] = ""
+            state.add_val[slot] = ""
+            state.save_error = ""
 
-    if avail_keys and (key_active or (cur_key.strip() and cur_key.strip() not in avail_keys)):
+    if avail_keys and cur_key.strip() not in avail_keys:
         matches = _fuzzy_filter_keys(cur_key, avail_keys)
         for idx, cand in enumerate(matches):
             if idx > 0:
@@ -515,21 +586,28 @@ def _render_models_preset_bar(imgui_mod: Any, state: ConfigViewState, *, read_on
             state.adding_preset = not state.adding_preset
 
         if state.adding_preset:
+            _set_responsive_width(imgui_mod, 0.45)
             changed_name, new_name = imgui_mod.input_text("##new_preset_name", state.new_preset_name, 64)
             if changed_name:
                 state.new_preset_name = new_name
             imgui_mod.same_line()
             if imgui_mod.button("Create##create_preset"):
                 sec_name = state.new_preset_name.strip()
-                if sec_name and sec_name not in state.sections:
+                if not sec_name:
+                    state.save_error = "Preset name cannot be empty."
+                elif sec_name in state.sections:
+                    state.save_error = f"Preset '{sec_name}' already exists."
+                else:
                     state.sections[sec_name] = {"model": ""}
                     state.selected_preset = sec_name
-                state.new_preset_name = ""
-                state.adding_preset = False
+                    state.new_preset_name = ""
+                    state.adding_preset = False
+                    state.save_error = ""
             imgui_mod.same_line()
             if imgui_mod.button("Cancel##cancel_preset"):
                 state.new_preset_name = ""
                 state.adding_preset = False
+                state.save_error = ""
 
     if state.selected_preset in state.sections:
         return state.selected_preset
@@ -606,6 +684,8 @@ def render_config_view(
         state.loaded_path = target_path
         state.selected_preset = "*" if "*" in loaded else (next(iter(loaded), "*"))
         state.adding_preset = False
+        state.new_preset_name = ""
+        state.new_section_name = ""
         state.save_message = ""
         state.save_error = ""
         dirty = False
@@ -660,16 +740,25 @@ def render_config_view(
                 )
     else:
         if state.active_file == "tools.ini" and not read_only:
+            _set_responsive_width(imgui_mod, 0.45)
             c_s, n_s = imgui_mod.input_text("##new_tools_section", state.new_section_name, 64)
             if c_s:
                 state.new_section_name = n_s
             imgui_mod.same_line()
-            if imgui_mod.button("Add Section##add_tools_sec") and state.new_section_name.strip():
+            if imgui_mod.button("Add Section##add_tools_sec"):
                 raw_sec = state.new_section_name.strip()
-                sec_name = raw_sec if raw_sec.startswith("tool:") else f"tool:{raw_sec}"
-                if sec_name not in state.sections:
-                    state.sections[sec_name] = {"command": "", "description": ""}
-                state.new_section_name = ""
+                if not raw_sec:
+                    state.save_error = "Section name cannot be empty."
+                else:
+                    sec_name = raw_sec if raw_sec.startswith("tool:") else f"tool:{raw_sec}"
+                    if sec_name in state.sections:
+                        state.save_error = f"Section '{sec_name}' already exists."
+                    else:
+                        if "policy" not in state.sections:
+                            state.sections["policy"] = {"preset_access": "explicit_opt_in"}
+                        state.sections[sec_name] = {"command": "", "description": ""}
+                        state.new_section_name = ""
+                        state.save_error = ""
             if not state.sections:
                 imgui_mod.same_line()
                 if imgui_mod.button("Create Example tools.ini"):
@@ -677,7 +766,7 @@ def render_config_view(
         for sec in list(state.sections):
             items = state.sections[sec]
             imgui_mod.text(f"[{sec}]")
-            if state.active_file == "tools.ini" and not read_only:
+            if state.active_file == "tools.ini" and sec != "policy" and not read_only:
                 imgui_mod.same_line()
                 if imgui_mod.button(f"Delete Section##del_sec_{sec}"):
                     del state.sections[sec]
