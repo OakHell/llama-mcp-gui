@@ -92,6 +92,7 @@ class IdleLoopController:
     """Event-driven render loop controller (<=1 Hz when idle, burst on input/wake)."""
 
     idle_timeout_s: float = 1.0
+    idle_slice_s: float = 0.016
     burst_frames: int = 4
     burst_frames_remaining: int = 4
     last_frame_ts: float = field(default_factory=time.monotonic)
@@ -140,18 +141,21 @@ class IdleLoopController:
             return True
 
         self.last_was_active = False
-        wait_start = time.monotonic()
-        if hasattr(glfw_mod, "wait_events_timeout"):
-            glfw_mod.wait_events_timeout(self.idle_timeout_s)
-        else:
+        deadline = time.monotonic() + self.idle_timeout_s
+        while self.burst_frames_remaining == 0:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                break
             glfw_mod.poll_events()
-        wait_elapsed = time.monotonic() - wait_start
-        remaining = self.idle_timeout_s - wait_elapsed
-        if remaining > 0.0 and self.burst_frames_remaining == 0:
-            time.sleep(remaining)
+            if self.burst_frames_remaining > 0:
+                break
+            time.sleep(min(self.idle_slice_s, remaining))
         now = time.monotonic()
         self.last_interval_s = max(0.0, now - self.last_frame_ts)
         self.last_frame_ts = now
+        if self.burst_frames_remaining > 0:
+            self.last_was_active = True
+            return True
         return False
 
     def status_label(

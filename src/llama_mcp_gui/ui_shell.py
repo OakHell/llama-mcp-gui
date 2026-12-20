@@ -95,6 +95,30 @@ def _format_cli_log(runner: BridgeCommandRunner) -> str:
     return "\n".join(lines)
 
 
+def _install_input_burst_callbacks(glfw: Any, window: Any, loop_ctrl: IdleLoopController) -> None:
+    """Chain GLFW input/resize callbacks so user input wakes the idle loop immediately."""
+    for setter_name in (
+        "set_cursor_pos_callback",
+        "set_mouse_button_callback",
+        "set_key_callback",
+        "set_char_callback",
+        "set_scroll_callback",
+        "set_window_size_callback",
+        "set_framebuffer_size_callback",
+    ):
+        setter = getattr(glfw, setter_name, None)
+        if not callable(setter):
+            continue
+        prev_holder: list[Any] = [None]
+
+        def _wrapped(*args: Any, _prev: list[Any] = prev_holder) -> None:
+            loop_ctrl.trigger_burst()
+            if callable(_prev[0]):
+                _prev[0](*args)
+
+        prev_holder[0] = setter(window, _wrapped)
+
+
 def _render_drawer_splitter(
     imgui: Any,
     io: Any,
@@ -288,6 +312,7 @@ def run_gui_loop(
 
     frames = 0
     loop_ctrl = IdleLoopController(idle_timeout_s=1.0 if max_frames is None else 0.001)
+    _install_input_burst_callbacks(glfw, window, loop_ctrl)
     try:
         while not glfw.window_should_close(window):
             if max_frames is not None and frames >= max_frames:

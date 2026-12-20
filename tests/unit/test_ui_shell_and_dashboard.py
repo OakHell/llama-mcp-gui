@@ -510,20 +510,30 @@ def test_idle_loop_controller_and_wake_ui() -> None:
         ctrl.last_frame_ts = fake_now[0]
         ctrl.burst_frames_remaining = 0
 
-        # Compositor returns in 0.000s -> sleeps remaining 1.0s, burst stays 0, rate stays ~1 Hz
+        # Idle with no input sleeps in short 0.016s slices up to 1.0s, burst stays 0, rate stays ~1 Hz
         assert ctrl.wait_or_poll(glfw_stub) is False
-        assert calls[-1] == "wait:1.0"
         assert ctrl.burst_frames_remaining == 0
-        assert slept == [pytest.approx(1.0)]
+        assert len(slept) > 1
+        assert sum(slept) == pytest.approx(1.0)
+        assert max(slept) <= ctrl.idle_slice_s + 1e-9
         label_1 = ctrl.status_label()
         assert "IDLE (<=1 Hz)" in label_1
         assert ctrl.displayed_fps == pytest.approx(1.0)
         assert ctrl.displayed_interval_ms == pytest.approx(1000.0)
 
-        # Second consecutive 0.000s return still does NOT reset burst
-        assert ctrl.wait_or_poll(glfw_stub) is False
-        assert ctrl.burst_frames_remaining == 0
-        assert len(slept) == 2
+        # Calling trigger_burst() mid-idle breaks out on the next short slice instead of stalling 1.0s
+        slept.clear()
+        poll_count = [0]
+
+        class _InputWakeGlfw:
+            def poll_events(self) -> None:
+                poll_count[0] += 1
+                if poll_count[0] == 2:
+                    ctrl.trigger_burst()
+
+        assert ctrl.wait_or_poll(_InputWakeGlfw()) is True
+        assert ctrl.burst_frames_remaining == 4
+        assert sum(slept) == pytest.approx(ctrl.idle_slice_s)
 
         # Throttled refresh <= 30 FPS: within 2.5s keeps previous displayed_fps and displayed_interval_ms
         ctrl.last_interval_s = 0.5  # 2.0 Hz (500ms)
@@ -552,6 +562,7 @@ def test_idle_loop_controller_and_wake_ui() -> None:
 
     # Stays active while runner_running or streaming
     ctrl.burst_frames_remaining = 0
+    ctrl.last_was_active = False
     assert ctrl.is_active(runner_running=True) is True
     assert ctrl.is_active(streaming=True) is True
     assert "IDLE (<=1 Hz)" in ctrl.status_label()
@@ -631,3 +642,21 @@ def test_debug_drawer_splitter_clamps_height() -> None:
         max_frames=1,
     )
     assert not any(t.startswith("Bridge: ") for t in im_no_debug.texts)
+
+    # _install_input_burst_callbacks chains previous GLFW callbacks and triggers burst
+    from llama_mcp_gui.app import IdleLoopController
+    from llama_mcp_gui.ui_shell import _install_input_burst_callbacks
+
+    prev_called: list[tuple[object, ...]] = []
+    installed: dict[str, Any] = {}
+
+    class _CallbackGlfw:
+        def set_key_callback(self, _win: object, cb: Any) -> Any:
+            installed["key"] = cb
+            return lambda *a: prev_called.append(a)
+
+    ctrl = IdleLoopController(burst_frames=4, burst_frames_remaining=0)
+    _install_input_burst_callbacks(_CallbackGlfw(), object(), ctrl)
+    installed["key"]("w", 65, 0, 1, 0)
+    assert ctrl.burst_frames_remaining == 4
+    assert prev_called == [("w", 65, 0, 1, 0)]
