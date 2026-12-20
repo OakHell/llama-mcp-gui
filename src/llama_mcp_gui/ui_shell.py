@@ -452,7 +452,7 @@ def run_gui_loop(
                             f"models.ini={(ws_path / 'models.ini').is_file()}]"
                         )
                         imgui.text(
-                            f"Bridge: {effective_url}  |  Mode: {snap.mode}  |  "
+                            f"Bridge: {effective_url} ({snap.mode})  |  "
                             f"Reason: {snap.ready_reason}  |  PID: {snap.pid}"
                         )
                         imgui.text(
@@ -480,8 +480,6 @@ def run_gui_loop(
 
                 # 3. Slim Bottom Status Bar
                 imgui.separator()
-                imgui.text(f"Bridge: {bridge_url} ({snap.ready_reason})")
-                imgui.same_line()
                 cmd_count = len(runner.history())
                 if imgui.button(f">_ Terminal ({cmd_count} commands) [Ctrl+`]"):
                     cli_drawer_open = not cli_drawer_open

@@ -97,6 +97,9 @@ class IdleLoopController:
     last_frame_ts: float = field(default_factory=time.monotonic)
     last_interval_s: float = 0.0
     last_was_active: bool = True
+    displayed_fps: float = 0.0
+    last_fps_display_ts: float = 0.0
+    fps_throttle_s: float = 2.5
 
     def trigger_burst(self) -> None:
         """Reset burst counter so ImGui transitions settle immediately."""
@@ -170,8 +173,16 @@ class IdleLoopController:
             )
             else "IDLE (<=1 Hz)"
         )
-        hz = (1.0 / self.last_interval_s) if self.last_interval_s > 0.0 else 0.0
-        return f"{mode} | {self.last_interval_s * 1000.0:.1f}ms ({hz:.1f} Hz)"
+        raw_hz = (1.0 / self.last_interval_s) if self.last_interval_s > 0.0 else 0.0
+        now = time.monotonic()
+        if (
+            raw_hz > 30.0
+            or self.last_fps_display_ts == 0.0
+            or (now - self.last_fps_display_ts) >= self.fps_throttle_s
+        ):
+            self.displayed_fps = raw_hz
+            self.last_fps_display_ts = now
+        return f"{mode} | {self.last_interval_s * 1000.0:.1f}ms ({self.displayed_fps:.1f} Hz)"
 
 
 def wake_ui(glfw_mod: Any | None = None) -> None:

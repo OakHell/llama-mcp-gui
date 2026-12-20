@@ -516,7 +516,26 @@ def test_idle_loop_controller_and_wake_ui() -> None:
         ctrl.burst_frames_remaining = 0
         assert ctrl.wait_or_poll(_TimeoutGlfwStub()) is False
         assert ctrl.burst_frames_remaining == 0
-        assert "IDLE (<=1 Hz)" in ctrl.status_label()
+        label_1 = ctrl.status_label()
+        assert "IDLE (<=1 Hz)" in label_1
+
+        # Throttled refresh <= 30 FPS: within 2.5s keeps previous displayed_fps
+        ctrl.last_interval_s = 0.5  # 2.0 Hz
+        fake_now[0] += 1.0
+        prev_fps = ctrl.displayed_fps
+        ctrl.status_label()
+        assert ctrl.displayed_fps == prev_fps
+
+        # After >= 2.5s, displayed_fps refreshes to 2.0 Hz
+        fake_now[0] += 2.0
+        ctrl.status_label()
+        assert ctrl.displayed_fps == 2.0
+
+        # Instant update when raw FPS > 30.0
+        ctrl.last_interval_s = 1.0 / 60.0
+        fake_now[0] += 0.1
+        ctrl.status_label()
+        assert ctrl.displayed_fps == pytest.approx(60.0)
     finally:
         app_mod.time.monotonic = orig_monotonic
 
@@ -574,11 +593,12 @@ def test_debug_drawer_splitter_clamps_height() -> None:
 
     # Dragging way down clamps at minimum 80.0
     child_sizes.clear()
+    im_down = _SplitterImgui(delta_y=9999.0)
     run_gui_loop(
         debug=True,
         poll_interval=10.0,
         glfw_mod=_FakeGlfw(),
-        imgui_mod=_SplitterImgui(delta_y=9999.0),
+        imgui_mod=im_down,
         gl_mod=_FakeGl(),
         renderer_cls=_FakeRenderer,
         max_frames=2,
@@ -586,3 +606,17 @@ def test_debug_drawer_splitter_clamps_height() -> None:
     debug_heights = [sz[1] for name, sz in child_sizes if name == "debug_drawer"]
     assert debug_heights
     assert debug_heights[-1] == 80.0
+    assert any(t.startswith("Bridge: ") for t in im_down.texts)
+
+    # Without debug drawer open, Bridge: status line is not rendered in the bottom-left bar
+    im_no_debug = _FakeImgui()
+    run_gui_loop(
+        debug=False,
+        poll_interval=10.0,
+        glfw_mod=_FakeGlfw(),
+        imgui_mod=im_no_debug,
+        gl_mod=_FakeGl(),
+        renderer_cls=_FakeRenderer,
+        max_frames=1,
+    )
+    assert not any(t.startswith("Bridge: ") for t in im_no_debug.texts)
