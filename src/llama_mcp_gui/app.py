@@ -121,10 +121,6 @@ class IdleLoopController:
         file_dialog_open: bool = False,
     ) -> bool:
         """Poll when active or block up to ``idle_timeout_s`` when idle."""
-        now = time.monotonic()
-        self.last_interval_s = max(0.0, now - self.last_frame_ts)
-        self.last_frame_ts = now
-
         if self.is_active(
             runner_running=runner_running,
             streaming=streaming,
@@ -134,6 +130,9 @@ class IdleLoopController:
             glfw_mod.poll_events()
             if self.burst_frames_remaining > 0:
                 self.burst_frames_remaining -= 1
+            now = time.monotonic()
+            self.last_interval_s = max(0.0, now - self.last_frame_ts)
+            self.last_frame_ts = now
             return True
 
         self.last_was_active = False
@@ -146,6 +145,9 @@ class IdleLoopController:
         else:
             glfw_mod.poll_events()
             self.burst_frames_remaining = self.burst_frames
+        now = time.monotonic()
+        self.last_interval_s = max(0.0, now - self.last_frame_ts)
+        self.last_frame_ts = now
         return False
 
     def status_label(

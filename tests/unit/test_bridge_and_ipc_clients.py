@@ -330,3 +330,43 @@ def test_discover_bridge_url_ignores_zero_and_poller_ps_json_ttl(
     snap2 = poller.poll_once()
     assert snap2 == snap1
     assert len(calls) == count_after_first
+
+
+def test_http_404_falls_back_to_ps_json_and_standby(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    poller = BridgeHttpPoller("http://127.0.0.1:8080", timeout=0.2, fallback_ttl=0.0)
+    monkeypatch.setattr(poller, "_get_text", lambda _path: (404, "Not Found"))
+    monkeypatch.setattr(
+        "llama_mcp_gui.bridge_client.resolve_bridge_binary",
+        lambda name, **_kw: Path(f"/usr/bin/{name}"),
+    )
+
+    # Case 1: llama-mcp-ps --json reports healthy + sleeping -> standby
+    def _fake_ps_sleeping(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+        if "llama-mcp-ps" in cmd[0]:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout='{"healthy": true, "digest": "sleeping"}',
+                stderr="",
+            )
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_ps_sleeping)
+    snap_sleep = poller.poll_once()
+    assert snap_sleep.live is True
+    assert snap_sleep.ready is False
+    assert snap_sleep.mode == "standby"
+
+    # Case 2: HTTP 404 with no CLI fallback still reports live standby (not offline)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr=""),
+    )
+    snap_404 = poller.poll_once()
+    assert snap_404.live is True
+    assert snap_404.ready is False
+    assert snap_404.mode == "standby"
+    assert snap_404.ready_reason == "http_404"
