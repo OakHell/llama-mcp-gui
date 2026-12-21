@@ -121,18 +121,23 @@ class _FakeImgui:
 
     def input_text_multiline(
         self,
-        _label: str,
+        label: str,
         value: str,
         size: tuple[float, float] = (-1.0, -1.0),
         flags: int = 0,
     ) -> tuple[bool, str]:
         assert isinstance(size, tuple) and len(size) == 2
         assert flags == self.InputTextFlags.READ_ONLY
+        if not hasattr(self, "multiline_labels"):
+            self.multiline_labels: list[str] = []
+        self.multiline_labels.append(label)
         self.texts.append(value)
         return (False, value)
 
-    def set_clipboard_text(self, _text: str) -> None:
-        return None
+    def set_clipboard_text(self, text: str) -> None:
+        if not hasattr(self, "clipboard_texts"):
+            self.clipboard_texts: list[str] = []
+        self.clipboard_texts.append(text)
 
     def push_font(self, _font: object, _size: float = 0.0) -> None:
         return None
@@ -438,11 +443,12 @@ def test_cli_drawer_and_font_loading(tmp_path: Path) -> None:
             timestamp=2.0,
         )
     )
-    im = _FakeImgui(clicked_buttons={"Copy All", "Clear"})
+    im = _FakeImgui(clicked_buttons={"Copy All##cli_copy", "Clear"})
     _render_cli_drawer(im, runner, mono_font=object())
     runner.close()
     assert any("llama-mcp-models list" in t for t in im.texts)
     assert any("invalid ini" in t for t in im.texts)
+    assert any("llama-mcp-models list" in t for t in im.clipboard_texts)
 
 
 def test_apply_fonts_memory_ttf_and_merge_mode(tmp_path: Path) -> None:
@@ -598,7 +604,7 @@ def test_debug_drawer_splitter_clamps_height() -> None:
 
     class _SplitterImgui(_FakeImgui):
         def __init__(self, delta_y: float) -> None:
-            super().__init__(clicked_buttons={"Debug"})
+            super().__init__(clicked_buttons={"Debug", "Copy All##debug_copy"})
             self.io.mouse_delta = (0.0, delta_y)
             self._last_invisible = False
 
@@ -631,10 +637,16 @@ def test_debug_drawer_splitter_clamps_height() -> None:
     # Dragging way down clamps at minimum 80.0
     child_sizes.clear()
     im_down = _SplitterImgui(delta_y=9999.0)
+    os_clipboard: list[str] = []
+
+    class _ClipboardGlfw(_FakeGlfw):
+        def set_clipboard_string(self, _win: object, text: str) -> None:
+            os_clipboard.append(text)
+
     run_gui_loop(
         debug=True,
         poll_interval=10.0,
-        glfw_mod=_FakeGlfw(),
+        glfw_mod=_ClipboardGlfw(),
         imgui_mod=im_down,
         gl_mod=_FakeGl(),
         renderer_cls=_FakeRenderer,
@@ -643,7 +655,10 @@ def test_debug_drawer_splitter_clamps_height() -> None:
     debug_heights = [sz[1] for name, sz in child_sizes if name == "debug_drawer"]
     assert debug_heights
     assert debug_heights[-1] == 80.0
-    assert any(t.startswith("Bridge: ") for t in im_down.texts)
+    assert "##debug_drawer_output" in im_down.multiline_labels
+    assert any("Bridge: " in t for t in im_down.texts)
+    assert any("Bridge: " in t for t in im_down.clipboard_texts)
+    assert any("Bridge: " in t for t in os_clipboard)
 
     # Without debug drawer open, Bridge: status line is not rendered in the bottom-left bar
     im_no_debug = _FakeImgui()

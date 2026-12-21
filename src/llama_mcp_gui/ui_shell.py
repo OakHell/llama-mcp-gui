@@ -151,6 +151,14 @@ def _render_drawer_splitter(
     return height
 
 
+def _copy_to_clipboard(imgui: Any, text: str, *, glfw: Any = None, window: Any = None) -> None:
+    """Copy text to both Dear ImGui's internal clipboard and the OS clipboard via GLFW."""
+    if hasattr(imgui, "set_clipboard_text"):
+        imgui.set_clipboard_text(text)
+    if glfw is not None and window is not None and hasattr(glfw, "set_clipboard_string"):
+        glfw.set_clipboard_string(window, text)
+
+
 def _render_cli_drawer(
     imgui: Any,
     runner: BridgeCommandRunner,
@@ -158,6 +166,9 @@ def _render_cli_drawer(
     font_size: float = 0.0,
     cached_state: dict[str, Any] | None = None,
     height: float = 220.0,
+    *,
+    glfw: Any = None,
+    window: Any = None,
 ) -> None:
     if imgui.begin_child("cli_terminal_drawer", size=(0.0, height), child_flags=imgui.ChildFlags.BORDERS):
         entries = runner.history(limit=50)
@@ -171,8 +182,8 @@ def _render_cli_drawer(
                 cached_state["text"] = log_text
         imgui.text("CLI Terminal Drawer (llama-mcp-* command log)")
         imgui.same_line()
-        if imgui.button("Copy All") and hasattr(imgui, "set_clipboard_text"):
-            imgui.set_clipboard_text(log_text)
+        if imgui.button("Copy All##cli_copy"):
+            _copy_to_clipboard(imgui, log_text, glfw=glfw, window=window)
         imgui.same_line()
         if imgui.button("Clear"):
             runner.clear_history()
@@ -312,6 +323,7 @@ def run_gui_loop(
             host_flags |= getattr(wf, flag_name, 0)
 
     frames = 0
+    last_imgui_clip = ""
     loop_ctrl = IdleLoopController(
         idle_timeout_s=1.0 if max_frames is None else 0.001,
         active_min_interval_s=(1.0 / 60.0) if max_frames is None else 0.0,
@@ -461,6 +473,8 @@ def run_gui_loop(
                         font_size=scaled_size,
                         cached_state=cli_log_cache,
                         height=cli_drawer_height,
+                        glfw=glfw,
+                        window=window,
                     )
 
                 if debug and debug_drawer_open:
@@ -478,27 +492,15 @@ def run_gui_loop(
                         child_flags=imgui.ChildFlags.BORDERS,
                     ):
                         ws_path, ws_src = resolve_bridge_workspace_with_source(workspace)
-                        imgui.text("Global Debug / Internals")
-                        imgui.separator()
-                        imgui.text(
-                            f"Loop: {loop_ctrl.status_label(runner_running=runner_running, streaming=streaming, file_dialog_open=file_dialog_open)}"
-                        )
-                        imgui.text(
-                            f"Workspace: {ws_path} ({ws_src})  "
-                            f"[bridge.ini={(ws_path / 'bridge.ini').is_file()}, "
-                            f"models.ini={(ws_path / 'models.ini').is_file()}]"
-                        )
-                        imgui.text(
-                            f"Bridge: {effective_url} ({snap.mode})  |  "
-                            f"Reason: {snap.ready_reason}  |  PID: {snap.pid}"
-                        )
-                        imgui.text(
-                            f"Font: {prefs.font_choice} ({prefs.font_size_preset}, "
-                            f"ligatures={prefs.ligatures}, scale={float(scale_x):.2f})"
-                        )
-                        imgui.text(f"UI Font: {fonts.get('ui') or 'ImGui Default'}")
-                        imgui.text(f"Mono Font: {fonts.get('mono') or 'ImGui Default'}")
-                        imgui.text(f"Nerd Font: {fonts.get('nerd') or 'None'}")
+                        debug_lines = [
+                            f"Loop: {loop_ctrl.status_label(runner_running=runner_running, streaming=streaming, file_dialog_open=file_dialog_open)}",
+                            f"Workspace: {ws_path} ({ws_src})  [bridge.ini={(ws_path / 'bridge.ini').is_file()}, models.ini={(ws_path / 'models.ini').is_file()}]",
+                            f"Bridge: {effective_url} ({snap.mode})  |  Reason: {snap.ready_reason}  |  PID: {snap.pid}",
+                            f"Font: {prefs.font_choice} ({prefs.font_size_preset}, ligatures={prefs.ligatures}, scale={float(scale_x):.2f})",
+                            f"UI Font: {fonts.get('ui') or 'ImGui Default'}",
+                            f"Mono Font: {fonts.get('mono') or 'ImGui Default'}",
+                            f"Nerd Font: {fonts.get('nerd') or 'None'}",
+                        ]
                         for bname in (
                             "llama-mcp-bridge",
                             "llama-mcp-config",
@@ -512,7 +514,24 @@ def run_gui_loop(
                                 bpath = str(resolve_bridge_binary(bname, validate_schema=False))
                             except FileNotFoundError:
                                 bpath = "missing"
-                            imgui.text(f"  {bname}: {bpath}")
+                            debug_lines.append(f"  {bname}: {bpath}")
+                        debug_text = "\n".join(debug_lines)
+                        imgui.text("Global Debug / Internals")
+                        imgui.same_line()
+                        if imgui.button("Copy All##debug_copy"):
+                            _copy_to_clipboard(imgui, debug_text, glfw=glfw, window=window)
+                        imgui.separator()
+                        if loaded_fonts.mono_font is not None and hasattr(imgui, "push_font"):
+                            imgui.push_font(loaded_fonts.mono_font, scaled_size)
+                        ro_flag = getattr(getattr(imgui, "InputTextFlags", None), "READ_ONLY", 0)
+                        imgui.input_text_multiline(
+                            "##debug_drawer_output",
+                            debug_text,
+                            size=(-1.0, -1.0),
+                            flags=ro_flag,
+                        )
+                        if loaded_fonts.mono_font is not None and hasattr(imgui, "pop_font"):
+                            imgui.pop_font()
                     imgui.end_child()
 
                 # 3. Slim Bottom Status Bar
@@ -528,6 +547,12 @@ def run_gui_loop(
 
             if pushed_font and hasattr(imgui, "pop_font"):
                 imgui.pop_font()
+
+            if hasattr(imgui, "get_clipboard_text") and hasattr(glfw, "set_clipboard_string"):
+                im_clip = str(imgui.get_clipboard_text() or "")
+                if im_clip and im_clip != last_imgui_clip:
+                    last_imgui_clip = im_clip
+                    glfw.set_clipboard_string(window, im_clip)
 
             imgui.render()
             fb_w, fb_h = glfw.get_framebuffer_size(window)
